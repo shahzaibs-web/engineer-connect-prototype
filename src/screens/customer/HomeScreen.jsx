@@ -1,0 +1,130 @@
+import React, { useEffect, useRef } from 'react';
+import { View, Text, StyleSheet, ScrollView, Pressable, Animated } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import Screen from '../../components/Screen';
+import TradeIcon from '../../components/TradeIcon';
+import JobCard from '../../components/JobCard';
+import StatusChip from '../../components/StatusChip';
+import { colors, spacing, radius, font } from '../../theme';
+import { trades, recentJobs, engineer, job, customer } from '../../mock/data';
+
+function PulsingDot() {
+  const a = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.loop(
+      Animated.sequence([
+        Animated.timing(a, { toValue: 1, duration: 800, useNativeDriver: true }),
+        Animated.timing(a, { toValue: 0, duration: 800, useNativeDriver: true }),
+      ])
+    ).start();
+  }, []);
+  const scale = a.interpolate({ inputRange: [0, 1], outputRange: [1, 2.4] });
+  const opacity = a.interpolate({ inputRange: [0, 1], outputRange: [0.7, 0] });
+  return (
+    <View style={styles.dotWrap}>
+      <Animated.View style={[styles.dotRing, { transform: [{ scale }], opacity }]} />
+      <View style={styles.dotCore} />
+    </View>
+  );
+}
+
+export default function HomeScreen({ navigation }) {
+  return (
+    <Screen>
+      <ScrollView
+        contentContainerStyle={{ padding: spacing.lg, paddingBottom: 40 }}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.topRow}>
+          <View>
+            <Text style={styles.greeting}>Good morning, {customer.name} 👋</Text>
+            <Text style={styles.subGreeting}>What needs fixing today?</Text>
+          </View>
+          <View style={styles.bell}>
+            <Ionicons name="notifications-outline" size={22} color={colors.text_secondary} />
+          </View>
+        </View>
+
+        {/* Active Job Banner */}
+        <Pressable
+          onPress={() => navigation.navigate('JobTracking')}
+          style={({ pressed }) => [styles.activeBanner, pressed && { opacity: 0.9 }]}
+        >
+          <View style={styles.activeLeftBorder} />
+          <View style={{ flex: 1 }}>
+            <View style={styles.activeHead}>
+              <PulsingDot />
+              <Text style={styles.activeLabel}>ACTIVE JOB</Text>
+              <StatusChip status={job.status} size="sm" />
+            </View>
+            <Text style={styles.activeTitle}>{job.title}</Text>
+            <Text style={styles.activeEng}>{engineer.name} · {engineer.trade}</Text>
+            <View style={styles.trackRow}>
+              <Text style={styles.trackTxt}>Track Job</Text>
+              <Ionicons name="arrow-forward" size={15} color={colors.purple_light} />
+            </View>
+          </View>
+        </Pressable>
+
+        <Text style={styles.section}>Book a service</Text>
+        <View style={styles.grid}>
+          {trades.map((t) => (
+            <TradeIcon
+              key={t.key}
+              icon={t.icon}
+              label={t.label}
+              style={styles.gridCell}
+              onPress={() => navigation.navigate('TriageChat', { trade: t.label })}
+            />
+          ))}
+        </View>
+
+        <View style={styles.recentHead}>
+          <Text style={styles.section}>Recent Jobs</Text>
+          <Pressable onPress={() => navigation.navigate('My Jobs')}>
+            <Text style={styles.seeAll}>See all</Text>
+          </Pressable>
+        </View>
+        <View style={{ gap: spacing.sm }}>
+          {recentJobs.map((j) => (
+            <JobCard key={j.id} job={j} />
+          ))}
+        </View>
+      </ScrollView>
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  topRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: spacing.lg },
+  greeting: { color: colors.text_primary, fontSize: font.h2, fontWeight: '800' },
+  subGreeting: { color: colors.text_secondary, fontSize: 14, marginTop: 4 },
+  bell: {
+    width: 42, height: 42, borderRadius: radius.full,
+    backgroundColor: colors.bg_card, alignItems: 'center', justifyContent: 'center',
+  },
+  activeBanner: {
+    flexDirection: 'row',
+    backgroundColor: colors.bg_card,
+    borderRadius: radius.lg,
+    overflow: 'hidden',
+    marginBottom: spacing.xl,
+    borderWidth: 1,
+    borderColor: colors.purple_dim,
+  },
+  activeLeftBorder: { width: 4, backgroundColor: colors.purple_light },
+  activeHead: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: spacing.md, paddingBottom: 0 },
+  activeLabel: { color: colors.purple_light, fontSize: 11, fontWeight: '800', letterSpacing: 1, flex: 1 },
+  activeTitle: { color: colors.text_primary, fontSize: 16, fontWeight: '700', paddingHorizontal: spacing.md, marginTop: 8 },
+  activeEng: { color: colors.text_secondary, fontSize: 13, paddingHorizontal: spacing.md, marginTop: 3 },
+  trackRow: { flexDirection: 'row', alignItems: 'center', gap: 6, padding: spacing.md },
+  trackTxt: { color: colors.purple_light, fontSize: 14, fontWeight: '700' },
+  dotWrap: { width: 12, height: 12, alignItems: 'center', justifyContent: 'center' },
+  dotRing: { position: 'absolute', width: 10, height: 10, borderRadius: 5, backgroundColor: colors.purple_light },
+  dotCore: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.purple_light },
+  section: { color: colors.text_primary, fontSize: font.h3, fontWeight: '700', marginBottom: spacing.md },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', marginBottom: spacing.xl },
+  gridCell: { width: '48%', marginBottom: spacing.md },
+  recentHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  seeAll: { color: colors.purple_light, fontSize: 13, fontWeight: '700', marginBottom: spacing.md },
+});

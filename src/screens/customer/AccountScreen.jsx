@@ -1,0 +1,72 @@
+import React from 'react';
+import { View, Text, StyleSheet, ScrollView, Pressable } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import Screen from '../../components/Screen';
+import Avatar from '../../components/Avatar';
+import { colors, spacing, radius, font } from '../../theme';
+import { customer } from '../../mock/data';
+
+const ROWS = [
+  { icon: 'location-outline', label: 'Saved Addresses' },
+  { icon: 'card-outline', label: 'Payment Methods' },
+  { icon: 'time-outline', label: 'Job History' },
+  { icon: 'help-circle-outline', label: 'Help & Support' },
+  { icon: 'shield-checkmark-outline', label: 'Privacy & Safety' },
+];
+
+export default function AccountScreen({ navigation }) {
+  return (
+    <Screen>
+      <ScrollView contentContainerStyle={{ padding: spacing.lg, paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
+        <Text style={styles.title}>Account</Text>
+
+        <View style={styles.profile}>
+          <Avatar name={customer.fullName} size={64} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.name}>{customer.fullName}</Text>
+            <Text style={styles.phone}>+92 300 1234567</Text>
+          </View>
+          <Ionicons name="create-outline" size={22} color={colors.text_muted} />
+        </View>
+
+        <View style={styles.list}>
+          {ROWS.map((r, i) => (
+            <Pressable key={r.label} style={[styles.row, i < ROWS.length - 1 && styles.rowBorder]}>
+              <Ionicons name={r.icon} size={20} color={colors.purple_light} />
+              <Text style={styles.rowLabel}>{r.label}</Text>
+              <Ionicons name="chevron-forward" size={18} color={colors.text_muted} />
+            </Pressable>
+          ))}
+        </View>
+
+        <Pressable
+          style={styles.logout}
+          onPress={() => navigation.getParent()?.getParent()?.navigate('RoleSelector')}
+        >
+          <Ionicons name="swap-horizontal" size={18} color={colors.purple_light} />
+          <Text style={styles.logoutTxt}>Switch Role</Text>
+        </Pressable>
+      </ScrollView>
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  title: { color: colors.text_primary, fontSize: font.h1, fontWeight: '800', marginBottom: spacing.lg },
+  profile: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.md,
+    backgroundColor: colors.bg_card, borderRadius: radius.lg, padding: spacing.lg,
+    marginBottom: spacing.lg, borderWidth: 1, borderColor: colors.border,
+  },
+  name: { color: colors.text_primary, fontSize: 18, fontWeight: '800' },
+  phone: { color: colors.text_secondary, fontSize: 13, marginTop: 3 },
+  list: { backgroundColor: colors.bg_card, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border },
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md },
+  rowBorder: { borderBottomWidth: 1, borderBottomColor: colors.border },
+  rowLabel: { flex: 1, color: colors.text_primary, fontSize: 15, fontWeight: '600' },
+  logout: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+    marginTop: spacing.xl, padding: spacing.md,
+  },
+  logoutTxt: { color: colors.purple_light, fontSize: 15, fontWeight: '700' },
+});

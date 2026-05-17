@@ -1,0 +1,19 @@
+{
+  "expo": {
+    "name": "Engineer Connect",
+    "slug": "engineer-connect",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "splash": {
+      "resizeMode": "contain",
+      "backgroundColor": "#0F0F1A"
+    },
+    "assetBundlePatterns": ["**/*"],
+    "ios": { "supportsTablet": true },
+    "android": {
+      "adaptiveIcon": { "backgroundColor": "#0F0F1A" }
+    },
+    "web": { "bundler": "metro" }
+  }
+}
