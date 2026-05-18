@@ -19,6 +19,7 @@ export default function PaymentScreen({ navigation, route }) {
   const [job, setJob] = useState(null);
   const [engineer, setEngineer] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [processing, setProcessing] = useState(false);
 
   useEffect(() => {
     if (jobId) {
@@ -65,6 +66,30 @@ export default function PaymentScreen({ navigation, route }) {
   const baseAmount = Number(job?.quoted_amount || 1800);
   const platformFee = 300;
   const total = baseAmount + platformFee;
+
+  const handlePayNow = async () => {
+    if (!job || processing) return;
+
+    try {
+      setProcessing(true);
+      const { error } = await supabase
+        .from('jobs')
+        .update({
+          payment_status: 'paid',
+          paid_at: new Date().toISOString(),
+          payment_method: method,
+        })
+        .eq('id', job.id);
+
+      if (error) throw error;
+
+      navigation.navigate('Rating', { jobId: job?.id, engineerId: engineer?.id });
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setProcessing(false);
+    }
+  };
 
   return (
     <Screen>
@@ -118,10 +143,11 @@ export default function PaymentScreen({ navigation, route }) {
 
       <View style={styles.footer}>
         <PrimaryButton
-          title={`Pay Now · PKR ${total.toLocaleString()}`}
+          title={processing ? 'Processing...' : `Pay Now · PKR ${total.toLocaleString()}`}
           variant="success"
           icon="lock-closed"
-          onPress={() => navigation.navigate('Rating', { jobId: job?.id, engineerId: engineer?.id })}
+          onPress={handlePayNow}
+          disabled={processing}
         />
       </View>
     </Screen>

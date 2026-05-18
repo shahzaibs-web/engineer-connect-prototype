@@ -54,7 +54,12 @@ export default function SignupScreen({ navigation, route }) {
   const trade = watch('trade');
   const city = watch('city');
 
-  const handleSignup = async ({ email, password, name, trade: selectedTrade }) => {
+  const handleSignup = async ({ email, password, name, phone, trade: selectedTrade, cnic, city: selectedCity, address, experience }) => {
+    if (!['customer', 'engineer'].includes(role)) {
+      alert('Invalid role selected.');
+      return;
+    }
+
     const { data: authData, error: authError } = await supabase.auth.signUp({
       email,
       password,
@@ -65,29 +70,44 @@ export default function SignupScreen({ navigation, route }) {
       return;
     }
 
-    if (authData?.user) {
-      const { error: profileError } = await supabase
-        .from('profiles')
-        .insert([
-          {
-            id: authData.user.id,
-            name: fullName,
-            role: userRole,
-            trade: userTrade,
-            is_online: userRole === 'engineer' ? true : false,
-          },
-        ]);
+    if (authData?.user?.id) {
+      try {
+        const profilePayload = {
+          id: authData.user.id,
+          name,
+          phone,
+          role,
+          trade: role === 'engineer' ? selectedTrade : null,
+          cnic: role === 'engineer' ? cnic : null,
+          city: selectedCity,
+          address,
+          experience_years: role === 'engineer' ? Number(experience || 0) : null,
+          is_online: role === 'engineer',
+        };
 
-      if (profileError) {
-        alert(profileError.message);
-        return;
-      }
+        const { data: profileData, error: profileError } = await supabase
+          .from('profiles')
+          .insert([profilePayload])
+          .select()
+          .single();
 
-      if (userRole === 'customer') {
-        navigation.replace('CustomerApp');
-      } else {
-        navigation.replace('EngineerApp');
+        if (profileError) {
+          alert(profileError.message);
+          return;
+        }
+
+        if (role === 'customer') {
+          navigation.replace('CustomerApp');
+        } else {
+          navigation.replace('EngineerApp');
+        }
+      } catch (err) {
+        alert(err.message || 'Unable to create profile');
       }
+    } else {
+      // If user object is not returned (email confirm flows), instruct the user
+      alert('Sign-up started. Please check your email to confirm your account before completing profile creation.');
+      navigation.navigate('Login', { role });
     }
   };
 
@@ -342,7 +362,6 @@ export default function SignupScreen({ navigation, route }) {
             title="Create Account"
             variant={role === 'engineer' ? 'success' : 'solid'}
             icon="checkmark-circle"
-            disabled={!agree}
             style={{ marginTop: spacing.lg }}
             onPress={handleSubmit(handleSignup)}
             disabled={!agree || isSubmitting}

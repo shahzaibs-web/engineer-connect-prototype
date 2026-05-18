@@ -155,6 +155,28 @@ export default function DashboardScreen({ navigation }) {
         .from('profiles')
         .update({ is_online: nextState })
         .eq('id', profile.id);
+
+      // When going online, fetch existing pending jobs matching the engineer's trade
+      if (nextState) {
+        try {
+          const { data: availableJobs } = await supabase
+            .from('jobs')
+            .select('*')
+            .eq('trade', profile.trade)
+            .eq('status', 'pending')
+            .is('engineer_id', null)
+            .order('created_at', { ascending: false })
+            .limit(1);
+
+          // If there's a pending job, show it
+          if (availableJobs && availableJobs.length > 0) {
+            console.log('📍 Found pending job:', availableJobs[0].id);
+            navigation.navigate('JobAlert', { jobId: availableJobs[0].id });
+          }
+        } catch (err) {
+          console.error('Error fetching available jobs:', err);
+        }
+      }
     }
   };
 
@@ -174,24 +196,12 @@ export default function DashboardScreen({ navigation }) {
             <Text style={styles.hi}>Hi, {profile?.name?.split(' ')[0] || 'Engineer'} 👋</Text>
             <Text style={styles.sub}>{profile?.trade || 'General Handyman'}</Text>
           </View>
-          <Pressable
-            style={styles.simBtn}
-            onPress={async () => {
-              // Quick tool for your walkthrough video recording if you want to force test an alert instantly
-              const { data } = await supabase.from('jobs').insert([{
-                title: 'Emergency Tap Replacement',
-                trade: profile?.trade || 'Plumber',
-                quoted_amount: 2100,
-                status: 'pending',
-                address: 'Sector F-11, Islamabad',
-                triage_brief: { faultType: 'Broken valve fixture', location: 'Bathroom main wall', severity: 'High Urgent' }
-              }]).select().single();
-              if (data) navigation.navigate('JobAlert', { jobId: data.id });
-            }}
-          >
-            <Ionicons name="flash" size={14} color={colors.warning} />
-            <Text style={styles.simTxt}>Simulate Job</Text>
-          </Pressable>
+          <View style={[styles.simBtn, { borderColor: online ? colors.success : colors.border }]}>
+            <Ionicons name={online ? 'radio-button-on' : 'radio-button-off'} size={14} color={online ? colors.success : colors.text_muted} />
+            <Text style={[styles.simTxt, { color: online ? colors.success : colors.text_muted }]}>
+              {online ? 'Online' : 'Offline'}
+            </Text>
+          </View>
         </View>
 
         <AvailabilityToggle online={online} onToggle={handleToggleOnline} />
@@ -248,9 +258,9 @@ const styles = StyleSheet.create({
   simBtn: {
     flexDirection: 'row', alignItems: 'center', gap: 5,
     backgroundColor: colors.bg_card, paddingVertical: 8, paddingHorizontal: 12,
-    borderRadius: radius.full, borderWidth: 1, borderColor: colors.warning,
+    borderRadius: radius.full, borderWidth: 1,
   },
-  simTxt: { color: colors.warning, fontSize: 12, fontWeight: '700' },
+  simTxt: { fontSize: 12, fontWeight: '700' },
   toggleWrap: { borderRadius: radius.xl, marginBottom: spacing.xl },
   toggle: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.md,

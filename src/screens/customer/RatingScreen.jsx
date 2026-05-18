@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect } from 'react';
-import { View, Text, StyleSheet, Pressable, Animated, TextInput, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, Pressable, Animated, TextInput, ActivityIndicator, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Screen from '../../components/Screen';
 import ScreenHeader from '../../components/ScreenHeader';
@@ -34,12 +34,15 @@ function Star({ index, rating, onPress }) {
 }
 
 export default function RatingScreen({ navigation, route }) {
+  const jobId = route.params?.jobId;
   const engineerId = route.params?.engineerId;
   const [engineer, setEngineer] = useState(null);
   const [rating, setRating] = useState(5);
   const [tags, setTags] = useState(['Professional', 'On Time']);
+  const [comment, setComment] = useState('');
   const [toast, setToast] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
   const toastA = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -68,12 +71,36 @@ export default function RatingScreen({ navigation, route }) {
   const toggleTag = (t) =>
     setTags((p) => (p.includes(t) ? p.filter((x) => x !== t) : [...p, t]));
 
-  const submit = () => {
-    setToast(true);
-    Animated.timing(toastA, { toValue: 1, duration: 300, useNativeDriver: true }).start();
-    setTimeout(() => {
-      navigation.navigate('CustomerTabs', { screen: 'Home' });
-    }, 1400);
+  const submit = async () => {
+    if (submitting) return;
+
+    try {
+      setSubmitting(true);
+      const { data: { user } } = await supabase.auth.getUser();
+
+      const { error } = await supabase.from('reviews').insert([
+        {
+          job_id: jobId,
+          engineer_id: engineerId,
+          customer_id: user?.id || null,
+          rating,
+          tags,
+          comment,
+        },
+      ]);
+
+      if (error) throw error;
+
+      setToast(true);
+      Animated.timing(toastA, { toValue: 1, duration: 300, useNativeDriver: true }).start();
+      setTimeout(() => {
+        navigation.navigate('CustomerTabs', { screen: 'Home' });
+      }, 1400);
+    } catch (err) {
+      Alert.alert('Error', err.message || 'Unable to submit review');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -120,10 +147,18 @@ export default function RatingScreen({ navigation, route }) {
           placeholder="Add a comment (optional)"
           placeholderTextColor={colors.text_muted}
           multiline
+          value={comment}
+          onChangeText={setComment}
         />
 
         <View style={{ flex: 1 }} />
-        <PrimaryButton title="Submit Review" variant="success" icon="checkmark-circle" onPress={submit} />
+        <PrimaryButton
+          title={submitting ? 'Submitting...' : 'Submit Review'}
+          variant="success"
+          icon="checkmark-circle"
+          onPress={submit}
+          disabled={submitting}
+        />
       </View>
 
       {toast && (

@@ -6,7 +6,7 @@ import TradeIcon from '../../components/TradeIcon';
 import JobCard from '../../components/JobCard';
 import StatusChip from '../../components/StatusChip';
 import { colors, spacing, radius, font } from '../../theme';
-import { trades, recentJobs } from '../../mock/data';
+import { trades } from '../../mock/data';
 import { supabase } from '../../supabaseClient';
 
 function PulsingDot() {
@@ -33,6 +33,7 @@ export default function HomeScreen({ navigation }) {
   const [profile, setProfile] = useState(null);
   const [activeJob, setActiveJob] = useState(null);
   const [engineerName, setEngineerName] = useState('');
+  const [recentJobs, setRecentJobs] = useState([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -92,7 +93,16 @@ export default function HomeScreen({ navigation }) {
         }
       } else {
         setActiveJob(null);
+        setEngineerName('');
       }
+
+      const { data: jobsData } = await supabase
+        .from('jobs')
+        .select('*')
+        .eq('customer_id', user.id)
+        .order('created_at', { ascending: false });
+
+      setRecentJobs(jobsData || []);
     } catch (err) {
       console.error(err);
     } finally {
@@ -166,11 +176,28 @@ export default function HomeScreen({ navigation }) {
             <Text style={styles.seeAll}>See all</Text>
           </Pressable>
         </View>
-        <View style={{ gap: spacing.sm }}>
-          {recentJobs.map((j) => (
-            <JobCard key={j.id} job={j} />
-          ))}
-        </View>
+        {recentJobs.length > 0 ? (
+          <View style={{ gap: spacing.sm }}>
+            {recentJobs.map((j) => (
+              <JobCard
+                key={j.id}
+                job={{
+                  id: j.id,
+                  title: j.title || j.triage_brief?.faultType || 'Service request',
+                  trade: j.trade,
+                  status: j.status,
+                  amount: j.quoted_amount,
+                  date: j.created_at ? new Date(j.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : 'Today',
+                }}
+                onPress={j.status !== 'completed' && j.status !== 'cancelled' ? () => navigation.navigate('JobTracking', { jobId: j.id }) : undefined}
+              />
+            ))}
+          </View>
+        ) : (
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptyTxt}>No jobs yet. Start a triage to post your first request.</Text>
+          </View>
+        )}
       </ScrollView>
     </Screen>
   );
@@ -208,4 +235,12 @@ const styles = StyleSheet.create({
   gridCell: { width: '48%', marginBottom: spacing.md },
   recentHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   seeAll: { color: colors.purple_light, fontSize: 13, fontWeight: '700', marginBottom: spacing.md },
+  emptyCard: {
+    backgroundColor: colors.bg_card,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+  },
+  emptyTxt: { color: colors.text_muted, fontSize: 13, lineHeight: 18 },
 });

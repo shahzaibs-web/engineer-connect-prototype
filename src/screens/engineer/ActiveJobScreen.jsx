@@ -14,8 +14,8 @@ const STAGES = [
   { key: 'complete', label: 'Mark Complete', variant: 'success' },
 ];
 
-export default function ActiveJobScreen({ navigation }) {
-  const jobId = navigation.getParam ? navigation.getParam('jobId') : null;
+export default function ActiveJobScreen({ navigation, route }) {
+  const jobId = route?.params?.jobId;
   const [job, setJob] = useState(null);
   const [stage, setStage] = useState(0);
   const [photos, setPhotos] = useState([false, false, false, false]);
@@ -23,33 +23,34 @@ export default function ActiveJobScreen({ navigation }) {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    const id = jobId || (typeof navigation?.getState === 'function' && null);
-    // try route param
-    const routeJobId = (navigation?.dangerouslyGetState && null) || null;
-    const useId = jobId || (routeJobId ? routeJobId : null);
-
     const fetchJob = async () => {
       try {
         setLoading(true);
-        const idToFetch = jobId || (route?.params && route.params.jobId) || null;
-        if (!idToFetch) {
+        console.log('📍 ActiveJobScreen: fetching job with ID:', jobId);
+        if (!jobId) {
+          console.warn('⚠️  ActiveJobScreen: no jobId provided');
           setLoading(false);
           return;
         }
-        const { data } = await supabase.from('jobs').select('*').eq('id', idToFetch).single();
-        if (data) setJob(data);
+        const { data, error } = await supabase.from('jobs').select('*').eq('id', jobId).single();
+        if (error) {
+          console.error('❌ Error fetching job:', error);
+        }
+        if (data) {
+          console.log('✅ Job fetched successfully:', data);
+          setJob(data);
+        } else {
+          console.warn('⚠️  No job data returned');
+        }
       } catch (err) {
-        console.error(err);
+        console.error('🚨 Exception fetching job:', err);
       } finally {
         setLoading(false);
       }
     };
 
     fetchJob();
-  }, []);
-
-  // helper to get param from route if available
-  const route = (navigation && navigation.getState && navigation) ? null : null;
+  }, [jobId]);
 
   const current = STAGES[stage];
   const photoFilled = photos.some(Boolean);

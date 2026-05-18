@@ -35,9 +35,9 @@ export const triageBrief = {
 };
 
 export const trades = [
-  { key: 'Plumber',     label: 'Plumbing',     icon: 'pipe-wrench' },
+  { key: 'Plumber',     label: 'Plumber',      icon: 'pipe-wrench' },
   { key: 'Electrician', label: 'Electrician',  icon: 'flash' },
-  { key: 'AC',          label: 'AC & Cooling', icon: 'air-conditioner' },
+  { key: 'AC',          label: 'AC', icon: 'air-conditioner' },
   { key: 'Carpenter',   label: 'Carpenter',    icon: 'hammer-screwdriver' },
   { key: 'Painter',     label: 'Painter',      icon: 'format-paint' },
   { key: 'General',     label: 'General',      icon: 'tools' },
