@@ -6,6 +6,9 @@ import EngineerCard from '../../components/EngineerCard';
 import PrimaryButton from '../../components/PrimaryButton';
 import { colors, spacing, radius } from '../../theme';
 import { supabase } from '../../supabaseClient';
+import { createLogger } from '../../utils/logger';
+
+const logger = createLogger('Customer/Tracking');
 
 const STEPS = [
   { key: 'accepted', label: 'Accepted', icon: 'checkmark' },
@@ -65,10 +68,12 @@ export default function JobTrackingScreen({ navigation, route }) {
 
   useEffect(() => {
     if (!jobId) {
+      logger.warn('tracking_missing_job_id');
       setLoading(false);
       return;
     }
 
+    logger.info('tracking_mount', { jobId });
     fetchTrackingDetails();
 
     // Setup a real-time web socket channel for status updates
@@ -78,6 +83,7 @@ export default function JobTrackingScreen({ navigation, route }) {
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'jobs', filter: `id=eq.${jobId}` },
         (payload) => {
+          logger.debug('tracking_job_update', { jobId, status: payload?.new?.status, engineerId: payload?.new?.engineer_id });
           setJob(payload.new);
           // If the profile record hasn't been loaded yet, fetch it now
           if (payload.new.engineer_id && !engineer) {
@@ -94,6 +100,7 @@ export default function JobTrackingScreen({ navigation, route }) {
 
   const fetchTrackingDetails = async () => {
     try {
+      logger.info('tracking_fetch_start', { jobId });
       const { data: jobData } = await supabase
         .from('jobs')
         .select('*')
@@ -102,24 +109,29 @@ export default function JobTrackingScreen({ navigation, route }) {
 
       if (jobData) {
         setJob(jobData);
+        logger.info('tracking_fetch_success', { jobId: jobData.id, status: jobData.status, engineerId: jobData.engineer_id || null });
         if (jobData.engineer_id) {
           await fetchEngineerProfile(jobData.engineer_id);
         }
       }
     } catch (err) {
-      console.error(err);
+      logger.error('tracking_fetch_failed', { jobId, error: err });
     } finally {
       setLoading(false);
     }
   };
 
   const fetchEngineerProfile = async (engineerId) => {
+    logger.debug('tracking_engineer_fetch_start', { engineerId });
     const { data } = await supabase
       .from('profiles')
       .select('*')
       .eq('id', engineerId)
       .single();
-    if (data) setEngineer(data);
+    if (data) {
+      logger.info('tracking_engineer_fetch_success', { engineerId, name: data.name });
+      setEngineer(data);
+    }
   };
 
   if (loading) {

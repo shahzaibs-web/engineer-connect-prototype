@@ -6,6 +6,9 @@ import ScreenHeader from '../../components/ScreenHeader';
 import PrimaryButton from '../../components/PrimaryButton';
 import { colors, spacing, radius } from '../../theme';
 import { supabase, hasSupabaseConfig } from '../../supabaseClient';
+import { createLogger } from '../../utils/logger';
+
+const logger = createLogger('Customer/Triage');
 
 function Bubble({ msg, index }) {
   const a = useRef(new Animated.Value(0)).current;
@@ -112,10 +115,12 @@ export default function TriageChatScreen({ navigation, route }) {
 
     const loadProfile = async () => {
       try {
+        logger.info('load_profile_start');
         const { data: { user } } = await supabase.auth.getUser();
         if (!mounted) return;
 
         if (!user) {
+          logger.warn('load_profile_no_user');
           setLoadingProfile(false);
           return;
         }
@@ -126,9 +131,12 @@ export default function TriageChatScreen({ navigation, route }) {
           .eq('id', user.id)
           .single();
 
-        if (mounted) setProfile(data || { id: user.id });
+        if (mounted) {
+          logger.info('load_profile_success', { userId: user.id, hasProfile: Boolean(data) });
+          setProfile(data || { id: user.id });
+        }
       } catch (err) {
-        console.error(err);
+        logger.error('load_profile_failed', { error: err });
       } finally {
         if (mounted) setLoadingProfile(false);
       }
@@ -160,8 +168,10 @@ export default function TriageChatScreen({ navigation, route }) {
 
     try {
       setPosting(true);
+      logger.info('post_job_attempt', { trade: tradeType, hasBrief: Boolean(briefDraft) });
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) {
+        logger.warn('post_job_no_user');
         Alert.alert('Error', 'Please log in again to post this job.');
         return;
       }
@@ -176,7 +186,7 @@ export default function TriageChatScreen({ navigation, route }) {
         triage_brief: briefDraft,
       };
 
-      console.log('📤 POST JOB PAYLOAD:', JSON.stringify(payload, null, 2));
+      logger.debug('post_job_payload', { payload });
 
       const { data, error } = await supabase
         .from('jobs')
@@ -184,19 +194,19 @@ export default function TriageChatScreen({ navigation, route }) {
         .select()
         .single();
 
-      console.log('📥 POST JOB RESPONSE:', { data, error });
+      logger.debug('post_job_response', { data, error });
 
       if (error) {
-        console.error('❌ POST JOB ERROR:', error);
+        logger.error('post_job_failed', { error, payload });
         throw error;
       }
 
       if (data) {
-        console.log('✅ JOB POSTED:', data);
+        logger.info('post_job_success', { jobId: data.id, trade: data.trade });
         navigation.navigate('CustomerTabs', { screen: 'Home' });
       }
     } catch (err) {
-      console.error('🚨 POST JOB EXCEPTION:', err);
+      logger.error('post_job_exception', { error: err });
       Alert.alert('Error', err.message || 'Unable to post job');
     } finally {
       setPosting(false);
@@ -212,6 +222,7 @@ export default function TriageChatScreen({ navigation, route }) {
 
     if (!text || sending) return;
 
+    logger.info('triage_message_send', { trade: tradeType, messageLength: text.length, messageCount: messages.length + 1 });
     const updatedMessages = [...messages, { role: 'user', text }];
     setMessages(updatedMessages);
     setInput('');
@@ -225,15 +236,17 @@ export default function TriageChatScreen({ navigation, route }) {
         },
       });
 
-      console.log('gemini response', { data, error });
+      logger.debug('triage_ai_response', { data, error });
 
       if (error) throw error;
 
       if (data?.status === 'question' && data.text) {
+        logger.info('triage_ai_question', { text: data.text });
         setMessages((prev) => [...prev, { role: 'ai', text: data.text }]);
       }
 
       if (data?.status === 'complete' && data.brief) {
+        logger.info('triage_ai_complete', { brief: data.brief });
         setBrief(data.brief);
         setBriefDraft({
           ...data.brief,
@@ -242,6 +255,7 @@ export default function TriageChatScreen({ navigation, route }) {
         setShowBrief(true);
       }
     } catch (err) {
+      logger.error('triage_message_failed', { error: err });
       Alert.alert('Error', err.message || 'Unable to send message');
     } finally {
       setSending(false);

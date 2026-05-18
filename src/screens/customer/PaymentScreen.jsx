@@ -7,6 +7,9 @@ import VerifiedBadge from '../../components/VerifiedBadge';
 import PrimaryButton from '../../components/PrimaryButton';
 import { colors, spacing, radius } from '../../theme';
 import { supabase } from '../../supabaseClient';
+import { createLogger } from '../../utils/logger';
+
+const logger = createLogger('Customer/Payment');
 
 const METHODS = [
   { key: 'jazzcash', label: 'JazzCash', icon: 'cellphone', tint: '#E2241B' },
@@ -23,14 +26,17 @@ export default function PaymentScreen({ navigation, route }) {
 
   useEffect(() => {
     if (jobId) {
+      logger.info('payment_mount', { jobId });
       fetchPaymentContext();
     } else {
+      logger.warn('payment_missing_job_id');
       setLoading(false);
     }
   }, [jobId]);
 
   const fetchPaymentContext = async () => {
     try {
+      logger.info('payment_fetch_start', { jobId });
       const { data: jobData } = await supabase
         .from('jobs')
         .select('*')
@@ -39,17 +45,21 @@ export default function PaymentScreen({ navigation, route }) {
 
       if (jobData) {
         setJob(jobData);
+        logger.info('payment_job_loaded', { jobId: jobData.id, engineerId: jobData.engineer_id || null, amount: jobData.quoted_amount });
         if (jobData.engineer_id) {
           const { data: engData } = await supabase
             .from('profiles')
             .select('*')
             .eq('id', jobData.engineer_id)
             .single();
-          if (engData) setEngineer(engData);
+          if (engData) {
+            logger.debug('payment_engineer_loaded', { engineerId: engData.id, name: engData.name });
+            setEngineer(engData);
+          }
         }
       }
     } catch (err) {
-      console.error(err);
+      logger.error('payment_fetch_failed', { jobId, error: err });
     } finally {
       setLoading(false);
     }
@@ -72,6 +82,7 @@ export default function PaymentScreen({ navigation, route }) {
 
     try {
       setProcessing(true);
+      logger.info('payment_submit_start', { jobId: job.id, method });
       const { error } = await supabase
         .from('jobs')
         .update({
@@ -83,9 +94,11 @@ export default function PaymentScreen({ navigation, route }) {
 
       if (error) throw error;
 
+      logger.info('payment_submit_success', { jobId: job.id, method });
+
       navigation.navigate('Rating', { jobId: job?.id, engineerId: engineer?.id });
     } catch (err) {
-      console.error(err);
+      logger.error('payment_submit_failed', { jobId: job?.id, error: err });
     } finally {
       setProcessing(false);
     }

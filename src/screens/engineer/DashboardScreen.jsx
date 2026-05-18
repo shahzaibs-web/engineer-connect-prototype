@@ -8,6 +8,9 @@ import StatusChip from '../../components/StatusChip';
 import { colors, spacing, radius, font } from '../../theme';
 import { supabase } from '../../supabaseClient';
 import { earnings } from '../../mock/data'; // Keep earnings mock for the visual chart layout speed
+import { createLogger } from '../../utils/logger';
+
+const logger = createLogger('Engineer/Dashboard');
 
 function AvailabilityToggle({ online, onToggle }) {
   const glow = useRef(new Animated.Value(0)).current;
@@ -84,12 +87,15 @@ export default function DashboardScreen({ navigation }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    logger.info('dashboard_mount');
     loadEngineerData();
   }, []);
 
   // Listen for realtime jobs when the engineer toggles online status
   useEffect(() => {
     if (!online || !profile) return;
+
+    logger.info('realtime_subscribe_start', { trade: profile.trade, online });
 
     const channel = supabase
       .channel('broadcast-dispatch')
@@ -98,15 +104,22 @@ export default function DashboardScreen({ navigation }) {
         { event: 'INSERT', schema: 'public', table: 'jobs', filter: 'status=eq.pending' },
         (payload) => {
           const newJob = payload.new;
+          logger.debug('realtime_job_insert', { jobId: newJob?.id, trade: newJob?.trade, status: newJob?.status });
           // Match the incoming job's trade category to this engineer's skillset
           if (newJob.trade.toLowerCase() === profile.trade?.toLowerCase()) {
+            logger.info('realtime_job_match', { jobId: newJob.id, trade: newJob.trade });
             navigation.navigate('JobAlert', { jobId: newJob.id });
+          } else {
+            logger.debug('realtime_job_ignored', { jobId: newJob?.id, jobTrade: newJob?.trade, engineerTrade: profile.trade });
           }
         }
       )
       .subscribe();
 
+    logger.info('realtime_subscribed', { channel: 'broadcast-dispatch' });
+
     return () => {
+      logger.info('realtime_unsubscribe', { channel: 'broadcast-dispatch' });
       supabase.removeChannel(channel);
     };
   }, [online, profile]);
@@ -114,8 +127,12 @@ export default function DashboardScreen({ navigation }) {
   const loadEngineerData = async () => {
     try {
       setLoading(true);
+      logger.info('dashboard_load_start');
       const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
+      if (!user) {
+        logger.warn('dashboard_no_user');
+        return;
+      }
 
       // 1. Get profile detail fields
       const { data: profData } = await supabase
@@ -127,6 +144,7 @@ export default function DashboardScreen({ navigation }) {
       if (profData) {
         setProfile(profData);
         setOnline(profData.is_online);
+        logger.info('dashboard_profile_loaded', { userId: user.id, trade: profData.trade, online: profData.is_online });
       }
 
       // 2. Look for any active job currently processing
@@ -139,8 +157,9 @@ export default function DashboardScreen({ navigation }) {
         .maybeSingle();
 
       setActiveJob(jobData || null);
+      logger.info('dashboard_active_job_loaded', { jobId: jobData?.id || null, active: Boolean(jobData) });
     } catch (err) {
-      console.error(err);
+      logger.error('dashboard_load_failed', { error: err });
     } finally {
       setLoading(false);
     }
@@ -148,17 +167,25 @@ export default function DashboardScreen({ navigation }) {
 
   const handleToggleOnline = async () => {
     const nextState = !online;
+    logger.info('toggle_online', { from: online, to: nextState, profileId: profile?.id || null, trade: profile?.trade || null });
     setOnline(nextState);
 
     if (profile) {
-      await supabase
+      const { error } = await supabase
         .from('profiles')
         .update({ is_online: nextState })
         .eq('id', profile.id);
 
+      if (error) {
+        logger.error('toggle_online_update_failed', { profileId: profile.id, error });
+      } else {
+        logger.info('toggle_online_update_success', { profileId: profile.id, nextState });
+      }
+
       // When going online, fetch existing pending jobs matching the engineer's trade
       if (nextState) {
         try {
+          logger.info('pending_jobs_lookup_start', { trade: profile.trade });
           const { data: availableJobs } = await supabase
             .from('jobs')
             .select('*')
@@ -170,11 +197,13 @@ export default function DashboardScreen({ navigation }) {
 
           // If there's a pending job, show it
           if (availableJobs && availableJobs.length > 0) {
-            console.log('📍 Found pending job:', availableJobs[0].id);
+            logger.info('pending_job_found', { jobId: availableJobs[0].id, trade: availableJobs[0].trade });
             navigation.navigate('JobAlert', { jobId: availableJobs[0].id });
+          } else {
+            logger.info('pending_job_not_found', { trade: profile.trade });
           }
         } catch (err) {
-          console.error('Error fetching available jobs:', err);
+          logger.error('pending_jobs_lookup_failed', { error: err });
         }
       }
     }
@@ -232,9 +261,9 @@ export default function DashboardScreen({ navigation }) {
               <Text style={styles.activeTitle}>{activeJob.title}</Text>
               <StatusChip status={activeJob.status} size="sm" />
             </View>
-            <Text style={styles.activeMeta}>ID: {activeJob.id.substring(0, 8).toUpperCase()} · {activeJob.address}</Text>
+            <Text style={styles.activeMeta}>Job ID: {activeJob.id.substring(0, 8).toUpperCase()} · {activeJob.address}</Text>
             <PrimaryButton
-              title="View Progress View"
+              title="View Job Progress"
               variant="solid"
               icon="arrow-forward"
               style={{ marginTop: spacing.md }}
@@ -297,4 +326,16 @@ const styles = StyleSheet.create({
   activeTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   activeTitle: { color: colors.text_primary, fontSize: 16, fontWeight: '700', flex: 1 },
   activeMeta: { color: colors.text_muted, fontSize: 13, marginTop: 6 },
+  emptyCard: {
+    backgroundColor: colors.bg_card,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.lg,
+  },
+  emptyTxt: {
+    color: colors.text_secondary,
+    fontSize: 13,
+    lineHeight: 19,
+  },
 });

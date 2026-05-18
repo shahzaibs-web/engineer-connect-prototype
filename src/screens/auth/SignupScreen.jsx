@@ -7,6 +7,9 @@ import ScreenHeader from '../../components/ScreenHeader';
 import PrimaryButton from '../../components/PrimaryButton';
 import { colors, spacing, radius } from '../../theme';
 import { supabase } from '../../supabaseClient';
+import { createLogger, maskEmail } from '../../utils/logger';
+
+const logger = createLogger('Auth/Signup');
 
 const TRADES = ['Plumber', 'Electrician', 'AC & Cooling', 'Carpenter', 'Painter', 'General'];
 const CITIES = ['Islamabad', 'Rawalpindi', 'Lahore', 'Karachi'];
@@ -56,9 +59,17 @@ export default function SignupScreen({ navigation, route }) {
 
   const handleSignup = async ({ email, password, name, phone, trade: selectedTrade, cnic, city: selectedCity, address, experience }) => {
     if (!['customer', 'engineer'].includes(role)) {
+      logger.warn('invalid_role_selected', { role });
       alert('Invalid role selected.');
       return;
     }
+
+    logger.info('signup_attempt', {
+      email: maskEmail(email),
+      role,
+      trade: role === 'engineer' ? selectedTrade : null,
+      city: selectedCity,
+    });
 
     const { data: authData, error: authError } = await supabase.auth.signUp({
       email,
@@ -66,9 +77,12 @@ export default function SignupScreen({ navigation, route }) {
     });
 
     if (authError) {
+      logger.error('auth_signup_failed', { email: maskEmail(email), error: authError });
       alert(authError.message);
       return;
     }
+
+    logger.info('auth_signup_success', { userId: authData?.user?.id, session: Boolean(authData?.session) });
 
     if (authData?.user?.id) {
       try {
@@ -85,6 +99,8 @@ export default function SignupScreen({ navigation, route }) {
           is_online: role === 'engineer',
         };
 
+        logger.debug('profile_insert_attempt', { userId: authData.user.id, payload: profilePayload });
+
         const { data: profileData, error: profileError } = await supabase
           .from('profiles')
           .insert([profilePayload])
@@ -92,20 +108,27 @@ export default function SignupScreen({ navigation, route }) {
           .single();
 
         if (profileError) {
+          logger.error('profile_insert_failed', { userId: authData.user.id, error: profileError });
           alert(profileError.message);
           return;
         }
 
+        logger.info('profile_insert_success', { userId: authData.user.id, profileId: profileData?.id || null });
+
         if (role === 'customer') {
+          logger.info('navigate_app', { target: 'CustomerApp' });
           navigation.replace('CustomerApp');
         } else {
+          logger.info('navigate_app', { target: 'EngineerApp' });
           navigation.replace('EngineerApp');
         }
       } catch (err) {
+        logger.error('signup_exception', { email: maskEmail(email), error: err });
         alert(err.message || 'Unable to create profile');
       }
     } else {
       // If user object is not returned (email confirm flows), instruct the user
+      logger.warn('signup_pending_confirmation', { email: maskEmail(email), role });
       alert('Sign-up started. Please check your email to confirm your account before completing profile creation.');
       navigation.navigate('Login', { role });
     }

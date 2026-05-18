@@ -7,6 +7,9 @@ import Avatar from '../../components/Avatar';
 import PrimaryButton from '../../components/PrimaryButton';
 import { colors, spacing, radius } from '../../theme';
 import { supabase } from '../../supabaseClient';
+import { createLogger } from '../../utils/logger';
+
+const logger = createLogger('Customer/Rating');
 
 const TAGS = ['Professional', 'On Time', 'Clean Work', 'Fair Price', 'Friendly', 'Skilled'];
 
@@ -47,22 +50,28 @@ export default function RatingScreen({ navigation, route }) {
 
   useEffect(() => {
     if (engineerId) {
+      logger.info('rating_mount', { jobId, engineerId });
       fetchEngineerContext();
     } else {
+      logger.warn('rating_missing_engineer_id', { jobId });
       setLoading(false);
     }
   }, [engineerId]);
 
   const fetchEngineerContext = async () => {
     try {
+      logger.info('rating_engineer_fetch_start', { engineerId });
       const { data } = await supabase
         .from('profiles')
         .select('*')
         .eq('id', engineerId)
         .single();
-      if (data) setEngineer(data);
+      if (data) {
+        logger.info('rating_engineer_fetch_success', { engineerId, name: data.name });
+        setEngineer(data);
+      }
     } catch (err) {
-      console.error(err);
+      logger.error('rating_engineer_fetch_failed', { engineerId, error: err });
     } finally {
       setLoading(false);
     }
@@ -76,9 +85,10 @@ export default function RatingScreen({ navigation, route }) {
 
     try {
       setSubmitting(true);
+      logger.info('rating_submit_start', { jobId, engineerId, rating, tagsCount: tags.length });
       const { data: { user } } = await supabase.auth.getUser();
 
-      const { error } = await supabase.from('reviews').insert([
+      const payload = [
         {
           job_id: jobId,
           engineer_id: engineerId,
@@ -87,9 +97,15 @@ export default function RatingScreen({ navigation, route }) {
           tags,
           comment,
         },
-      ]);
+      ];
+
+      logger.debug('rating_submit_payload', { payload });
+
+      const { error } = await supabase.from('reviews').insert(payload);
 
       if (error) throw error;
+
+      logger.info('rating_submit_success', { jobId, engineerId });
 
       setToast(true);
       Animated.timing(toastA, { toValue: 1, duration: 300, useNativeDriver: true }).start();
@@ -97,6 +113,7 @@ export default function RatingScreen({ navigation, route }) {
         navigation.navigate('CustomerTabs', { screen: 'Home' });
       }, 1400);
     } catch (err) {
+      logger.error('rating_submit_failed', { jobId, engineerId, error: err });
       Alert.alert('Error', err.message || 'Unable to submit review');
     } finally {
       setSubmitting(false);

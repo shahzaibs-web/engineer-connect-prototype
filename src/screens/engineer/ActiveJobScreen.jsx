@@ -7,6 +7,9 @@ import Avatar from '../../components/Avatar';
 import PrimaryButton from '../../components/PrimaryButton';
 import { colors, spacing, radius } from '../../theme';
 import { supabase } from '../../supabaseClient';
+import { createLogger } from '../../utils/logger';
+
+const logger = createLogger('Engineer/ActiveJob');
 
 const STAGES = [
   { key: 'arrive', label: "I've Arrived", variant: 'solid' },
@@ -26,24 +29,24 @@ export default function ActiveJobScreen({ navigation, route }) {
     const fetchJob = async () => {
       try {
         setLoading(true);
-        console.log('📍 ActiveJobScreen: fetching job with ID:', jobId);
+        logger.info('active_job_fetch_start', { jobId });
         if (!jobId) {
-          console.warn('⚠️  ActiveJobScreen: no jobId provided');
+          logger.warn('active_job_missing_job_id');
           setLoading(false);
           return;
         }
         const { data, error } = await supabase.from('jobs').select('*').eq('id', jobId).single();
         if (error) {
-          console.error('❌ Error fetching job:', error);
+          logger.error('active_job_fetch_failed', { jobId, error });
         }
         if (data) {
-          console.log('✅ Job fetched successfully:', data);
+          logger.info('active_job_fetch_success', { jobId: data.id, status: data.status, engineerId: data.engineer_id || null });
           setJob(data);
         } else {
-          console.warn('⚠️  No job data returned');
+          logger.warn('active_job_no_data', { jobId });
         }
       } catch (err) {
-        console.error('🚨 Exception fetching job:', err);
+        logger.error('active_job_fetch_exception', { jobId, error: err });
       } finally {
         setLoading(false);
       }
@@ -59,6 +62,7 @@ export default function ActiveJobScreen({ navigation, route }) {
 
   const handleCta = async () => {
     if (stage < STAGES.length - 1) {
+      logger.debug('active_job_stage_advance', { jobId: job?.id || jobId || null, fromStage: stage, toStage: stage + 1 });
       setStage((s) => s + 1);
       return;
     }
@@ -70,13 +74,20 @@ export default function ActiveJobScreen({ navigation, route }) {
       setSaving(true);
       const jobIdToUpdate = job?.id;
       if (!jobIdToUpdate) {
+        logger.warn('active_job_update_missing_job');
         Alert.alert('Error', 'No job loaded');
         return;
       }
-      await supabase.from('jobs').update({ status: 'completed' }).eq('id', jobIdToUpdate);
+      logger.info('active_job_complete_start', { jobId: jobIdToUpdate });
+      const { error } = await supabase.from('jobs').update({ status: 'completed' }).eq('id', jobIdToUpdate);
+      if (error) {
+        logger.error('active_job_complete_failed', { jobId: jobIdToUpdate, error });
+        throw error;
+      }
+      logger.info('active_job_complete_success', { jobId: jobIdToUpdate });
       navigation.navigate('EngineerTabs', { screen: 'Dashboard' });
     } catch (err) {
-      console.error(err);
+      logger.error('active_job_complete_exception', { jobId: job?.id || null, error: err });
       Alert.alert('Error', err.message || 'Unable to update job');
     } finally {
       setSaving(false);

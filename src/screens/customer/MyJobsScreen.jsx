@@ -4,19 +4,27 @@ import Screen from '../../components/Screen';
 import JobCard from '../../components/JobCard';
 import { colors, spacing, font, radius } from '../../theme';
 import { supabase } from '../../supabaseClient';
+import { createLogger } from '../../utils/logger';
+
+const logger = createLogger('Customer/MyJobs');
 
 export default function MyJobsScreen({ navigation }) {
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    logger.info('my_jobs_mount');
     loadJobs();
   }, []);
 
   const loadJobs = async () => {
     try {
+      logger.info('my_jobs_load_start');
       const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
+      if (!user) {
+        logger.warn('my_jobs_no_user');
+        return;
+      }
 
       const { data } = await supabase
         .from('jobs')
@@ -25,8 +33,9 @@ export default function MyJobsScreen({ navigation }) {
         .order('created_at', { ascending: false });
 
       setJobs(data || []);
+      logger.info('my_jobs_load_success', { total: data?.length || 0 });
     } catch (err) {
-      console.error(err);
+      logger.error('my_jobs_load_failed', { error: err });
     } finally {
       setLoading(false);
     }

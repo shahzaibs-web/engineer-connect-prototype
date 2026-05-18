@@ -8,6 +8,9 @@ import StatusChip from '../../components/StatusChip';
 import { colors, spacing, radius, font } from '../../theme';
 import { trades } from '../../mock/data';
 import { supabase } from '../../supabaseClient';
+import { createLogger } from '../../utils/logger';
+
+const logger = createLogger('Customer/Home');
 
 function PulsingDot() {
   const a = useRef(new Animated.Value(0)).current;
@@ -37,6 +40,7 @@ export default function HomeScreen({ navigation }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    logger.info('home_mount');
     loadHomeData();
 
     // Listen for changes to jobs so the banner reflects acceptances instantly
@@ -45,13 +49,17 @@ export default function HomeScreen({ navigation }) {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'jobs' },
-        () => {
+        (payload) => {
+          logger.debug('jobs_realtime_event', { eventType: payload?.eventType, jobId: payload?.new?.id || payload?.old?.id || null });
           loadHomeData();
         }
       )
       .subscribe();
 
+    logger.info('jobs_realtime_subscribed', { channel: 'customer-home-channel' });
+
     return () => {
+      logger.info('jobs_realtime_unsubscribe', { channel: 'customer-home-channel' });
       supabase.removeChannel(homeChannel);
     };
   }, []);
@@ -59,8 +67,12 @@ export default function HomeScreen({ navigation }) {
   const loadHomeData = async () => {
     try {
       setLoading(true);
+      logger.info('home_load_start');
       const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
+      if (!user) {
+        logger.warn('home_no_user');
+        return;
+      }
 
       // 1. Fetch authenticated customer name
       const { data: profData } = await supabase
@@ -68,7 +80,10 @@ export default function HomeScreen({ navigation }) {
         .select('*')
         .eq('id', user.id)
         .single();
-      if (profData) setProfile(profData);
+      if (profData) {
+        setProfile(profData);
+        logger.debug('home_profile_loaded', { userId: user.id, profileId: profData.id });
+      }
 
       // 2. Query for any unresolved job profiles
       const { data: jobData } = await supabase
@@ -80,6 +95,7 @@ export default function HomeScreen({ navigation }) {
         .maybeSingle();
 
       if (jobData) {
+        logger.info('home_active_job_loaded', { jobId: jobData.id, status: jobData.status, trade: jobData.trade });
         setActiveJob(jobData);
         if (jobData.engineer_id) {
           const { data: engData } = await supabase
@@ -87,13 +103,18 @@ export default function HomeScreen({ navigation }) {
             .select('name')
             .eq('id', jobData.engineer_id)
             .single();
-          if (engData) setEngineerName(engData.name);
+          if (engData) {
+            setEngineerName(engData.name);
+            logger.debug('home_engineer_loaded', { engineerId: jobData.engineer_id, name: engData.name });
+          }
         } else {
           setEngineerName('Searching for engineers...');
+          logger.info('home_searching_engineers', { jobId: jobData.id });
         }
       } else {
         setActiveJob(null);
         setEngineerName('');
+        logger.info('home_no_active_job', { userId: user.id });
       }
 
       const { data: jobsData } = await supabase
@@ -103,8 +124,9 @@ export default function HomeScreen({ navigation }) {
         .order('created_at', { ascending: false });
 
       setRecentJobs(jobsData || []);
+      logger.info('home_recent_jobs_loaded', { total: jobsData?.length || 0 });
     } catch (err) {
-      console.error(err);
+      logger.error('home_load_failed', { error: err });
     } finally {
       setLoading(false);
     }
@@ -126,7 +148,7 @@ export default function HomeScreen({ navigation }) {
       >
         <View style={styles.topRow}>
           <View>
-            <Text style={styles.greeting}>Good morning, {profile?.name || 'Client'} 👋</Text>
+            <Text style={styles.greeting}>Hi, {profile?.name || 'Client'} 👋</Text>
             <Text style={styles.subGreeting}>What needs fixing today?</Text>
           </View>
           <View style={styles.bell}>

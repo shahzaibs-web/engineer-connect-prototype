@@ -7,6 +7,9 @@ import ScreenHeader from '../../components/ScreenHeader';
 import PrimaryButton from '../../components/PrimaryButton';
 import { colors, spacing, radius } from '../../theme';
 import { supabase } from '../../supabaseClient';
+import { createLogger, maskEmail } from '../../utils/logger';
+
+const logger = createLogger('Auth/Login');
 
 export default function LoginScreen({ navigation, route }) {
   const role = route?.params?.role || 'customer';
@@ -22,15 +25,20 @@ export default function LoginScreen({ navigation, route }) {
   });
 
   const handleLogin = async ({ email, password }) => {
+    logger.info('login_attempt', { email: maskEmail(email), role });
+
     const { data, error } = await supabase.auth.signInWithPassword({
       email,
       password,
     });
 
     if (error) {
+      logger.error('login_failed', { email: maskEmail(email), error });
       alert(error.message);
       return;
     }
+
+    logger.info('login_success', { userId: data?.user?.id, session: Boolean(data?.session) });
 
     const { data: profile } = await supabase
       .from('profiles')
@@ -38,10 +46,14 @@ export default function LoginScreen({ navigation, route }) {
       .eq('id', data.user.id)
       .single();
 
+    logger.debug('profile_lookup_complete', { userId: data.user.id, profileRole: profile?.role || null });
+
     if (profile) {
       if (profile.role === 'customer') {
+        logger.info('navigate_app', { target: 'CustomerApp' });
         navigation.replace('CustomerApp');
       } else {
+        logger.info('navigate_app', { target: 'EngineerApp' });
         navigation.replace('EngineerApp');
       }
     }

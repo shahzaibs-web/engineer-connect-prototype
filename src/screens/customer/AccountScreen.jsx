@@ -5,6 +5,9 @@ import Screen from '../../components/Screen';
 import Avatar from '../../components/Avatar';
 import { colors, spacing, radius, font } from '../../theme';
 import { supabase } from '../../supabaseClient';
+import { createLogger } from '../../utils/logger';
+
+const logger = createLogger('Customer/Account');
 
 const ROWS = [
   { icon: 'location-outline', label: 'Saved Addresses' },
@@ -19,13 +22,18 @@ export default function AccountScreen({ navigation }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    logger.info('account_mount');
     loadAccount();
   }, []);
 
   const loadAccount = async () => {
     try {
+      logger.info('account_load_start');
       const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
+      if (!user) {
+        logger.warn('account_no_user');
+        return;
+      }
 
       const { data } = await supabase
         .from('profiles')
@@ -33,9 +41,12 @@ export default function AccountScreen({ navigation }) {
         .eq('id', user.id)
         .single();
 
-      if (data) setProfile(data);
+      if (data) {
+        logger.info('account_load_success', { userId: user.id, profileId: data.id });
+        setProfile(data);
+      }
     } catch (err) {
-      console.error(err);
+      logger.error('account_load_failed', { error: err });
     } finally {
       setLoading(false);
     }
@@ -72,7 +83,10 @@ export default function AccountScreen({ navigation }) {
 
           <Pressable
             style={styles.logout}
-            onPress={() => navigation.getParent()?.getParent()?.navigate('RoleSelector')}
+            onPress={() => {
+              logger.info('switch_role', { from: profile?.role || null, target: 'RoleSelector' });
+              navigation.getParent()?.getParent()?.navigate('RoleSelector');
+            }}
           >
             <Ionicons name="swap-horizontal" size={18} color={colors.purple_light} />
             <Text style={styles.logoutTxt}>Switch Role</Text>

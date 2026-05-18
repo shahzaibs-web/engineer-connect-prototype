@@ -5,6 +5,9 @@ import { MaterialCommunityIcons, Ionicons } from '@expo/vector-icons';
 import PrimaryButton from '../../components/PrimaryButton';
 import { colors, spacing, radius } from '../../theme';
 import { supabase } from '../../supabaseClient';
+import { createLogger } from '../../utils/logger';
+
+const logger = createLogger('Engineer/JobAlert');
 
 export default function JobAlertScreen({ navigation, route }) {
   const jobId = route.params?.jobId;
@@ -14,25 +17,33 @@ export default function JobAlertScreen({ navigation, route }) {
 
   useEffect(() => {
     if (jobId) {
+      logger.info('alert_mount', { jobId });
       fetchAlertDetails();
     } else {
+      logger.warn('alert_missing_job_id');
       setLoading(false);
     }
   }, [jobId]);
 
   const fetchAlertDetails = async () => {
     try {
+      logger.info('alert_fetch_start', { jobId });
       const { data, error } = await supabase
         .from('jobs')
         .select('*')
         .eq('id', jobId)
         .single();
 
+      if (error) {
+        logger.error('alert_fetch_failed', { jobId, error });
+      }
+
       if (data) {
         setLiveJob(data);
+        logger.info('alert_fetch_success', { jobId: data.id, trade: data.trade, status: data.status });
       }
     } catch (err) {
-      console.error(err);
+      logger.error('alert_fetch_exception', { jobId, error: err });
     } finally {
       setLoading(false);
     }
@@ -42,9 +53,12 @@ export default function JobAlertScreen({ navigation, route }) {
     if (!liveJob || isAccepting) return;
     setIsAccepting(true);
 
+    logger.info('accept_job_start', { jobId: liveJob.id, trade: liveJob.trade });
+
     try {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) {
+        logger.warn('accept_job_no_user', { jobId: liveJob.id });
         Alert.alert('Error', 'Authentication session lost.');
         return;
       }
@@ -57,10 +71,14 @@ export default function JobAlertScreen({ navigation, route }) {
 
       if (error) throw error;
 
+      logger.debug('accept_job_rpc_response', { jobId: liveJob.id, lockWon });
+
       if (lockWon) {
+        logger.info('accept_job_success', { jobId: liveJob.id, engineerId: user.id });
         // If true, you locked down the job assignment successfully
         navigation.replace('ActiveJob', { jobId: liveJob.id });
       } else {
+        logger.warn('accept_job_lost_race', { jobId: liveJob.id, engineerId: user.id });
         // If false, another technician clicked accept a fraction of a second quicker
         Alert.alert(
           'Job Unavailable',
@@ -69,6 +87,7 @@ export default function JobAlertScreen({ navigation, route }) {
         );
       }
     } catch (err) {
+      logger.error('accept_job_failed', { jobId: liveJob?.id || null, error: err });
       Alert.alert('Error', err.message);
     } finally {
       setIsAccepting(false);

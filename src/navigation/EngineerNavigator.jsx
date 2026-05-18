@@ -3,6 +3,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../theme';
+import { createLogger } from '../utils/logger';
 
 import DashboardScreen from '../screens/engineer/DashboardScreen';
 import EarningsScreen from '../screens/engineer/EarningsScreen';
@@ -12,6 +13,7 @@ import ActiveJobScreen from '../screens/engineer/ActiveJobScreen';
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
+const logger = createLogger('EngineerNavigator');
 
 const ICONS = {
   Dashboard: 'grid',
@@ -22,6 +24,9 @@ const ICONS = {
 function EngineerTabs() {
   return (
     <Tab.Navigator
+      screenListeners={({ route }) => ({
+        focus: () => logger.info('tab_focus', { tab: route.name }),
+      })}
       screenOptions={({ route }) => ({
         headerShown: false,
         tabBarStyle: {
@@ -51,6 +56,8 @@ function EngineerTabs() {
 }
 
 export default function EngineerNavigator() {
+  logger.debug('navigator_render');
+
   return (
     <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg_primary } }}>
       <Stack.Screen name="EngineerTabs" component={EngineerTabs} />
