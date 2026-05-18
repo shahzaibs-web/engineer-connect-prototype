@@ -3,6 +3,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../theme';
+import { createLogger } from '../utils/logger';
 
 import HomeScreen from '../screens/customer/HomeScreen';
 import MyJobsScreen from '../screens/customer/MyJobsScreen';
@@ -15,6 +16,7 @@ import RatingScreen from '../screens/customer/RatingScreen';
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
+const logger = createLogger('CustomerNavigator');
 
 const ICONS = {
   Home: 'home',
@@ -25,6 +27,9 @@ const ICONS = {
 function CustomerTabs() {
   return (
     <Tab.Navigator
+      screenListeners={({ route }) => ({
+        focus: () => logger.info('tab_focus', { tab: route.name }),
+      })}
       screenOptions={({ route }) => ({
         headerShown: false,
         tabBarStyle: {
@@ -54,6 +59,8 @@ function CustomerTabs() {
 }
 
 export default function CustomerNavigator() {
+  logger.debug('navigator_render');
+
   return (
     <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg_primary } }}>
       <Stack.Screen name="CustomerTabs" component={CustomerTabs} />

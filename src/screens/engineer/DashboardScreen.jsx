@@ -1,12 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable, Animated } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, Animated, ActivityIndicator } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import Screen from '../../components/Screen';
 import StarRating from '../../components/StarRating';
 import PrimaryButton from '../../components/PrimaryButton';
 import StatusChip from '../../components/StatusChip';
-import { colors, spacing, radius, font, shadow } from '../../theme';
-import { engineer, earnings, job } from '../../mock/data';
+import { colors, spacing, radius, font } from '../../theme';
+import { supabase } from '../../supabaseClient';
+import { earnings } from '../../mock/data'; // Keep earnings mock for the visual chart layout speed
+import { createLogger } from '../../utils/logger';
+
+const logger = createLogger('Engineer/Dashboard');
 
 function AvailabilityToggle({ online, onToggle }) {
   const glow = useRef(new Animated.Value(0)).current;
@@ -77,26 +81,159 @@ function EarnTile({ label, amount }) {
 }
 
 export default function DashboardScreen({ navigation }) {
-  const [online, setOnline] = useState(true);
+  const [profile, setProfile] = useState(null);
+  const [activeJob, setActiveJob] = useState(null);
+  const [online, setOnline] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    logger.info('dashboard_mount');
+    loadEngineerData();
+  }, []);
+
+  // Listen for realtime jobs when the engineer toggles online status
+  useEffect(() => {
+    if (!online || !profile) return;
+
+    logger.info('realtime_subscribe_start', { trade: profile.trade, online });
+
+    const channel = supabase
+      .channel('broadcast-dispatch')
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'jobs', filter: 'status=eq.pending' },
+        (payload) => {
+          const newJob = payload.new;
+          logger.debug('realtime_job_insert', { jobId: newJob?.id, trade: newJob?.trade, status: newJob?.status });
+          // Match the incoming job's trade category to this engineer's skillset
+          if (newJob.trade.toLowerCase() === profile.trade?.toLowerCase()) {
+            logger.info('realtime_job_match', { jobId: newJob.id, trade: newJob.trade });
+            navigation.navigate('JobAlert', { jobId: newJob.id });
+          } else {
+            logger.debug('realtime_job_ignored', { jobId: newJob?.id, jobTrade: newJob?.trade, engineerTrade: profile.trade });
+          }
+        }
+      )
+      .subscribe();
+
+    logger.info('realtime_subscribed', { channel: 'broadcast-dispatch' });
+
+    return () => {
+      logger.info('realtime_unsubscribe', { channel: 'broadcast-dispatch' });
+      supabase.removeChannel(channel);
+    };
+  }, [online, profile]);
+
+  const loadEngineerData = async () => {
+    try {
+      setLoading(true);
+      logger.info('dashboard_load_start');
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) {
+        logger.warn('dashboard_no_user');
+        return;
+      }
+
+      // 1. Get profile detail fields
+      const { data: profData } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', user.id)
+        .single();
+
+      if (profData) {
+        setProfile(profData);
+        setOnline(profData.is_online);
+        logger.info('dashboard_profile_loaded', { userId: user.id, trade: profData.trade, online: profData.is_online });
+      }
+
+      // 2. Look for any active job currently processing
+      const { data: jobData } = await supabase
+        .from('jobs')
+        .select('*')
+        .eq('engineer_id', user.id)
+        .not('status', 'in', '("completed","cancelled")')
+        .order('created_at', { ascending: false })
+        .maybeSingle();
+
+      setActiveJob(jobData || null);
+      logger.info('dashboard_active_job_loaded', { jobId: jobData?.id || null, active: Boolean(jobData) });
+    } catch (err) {
+      logger.error('dashboard_load_failed', { error: err });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleToggleOnline = async () => {
+    const nextState = !online;
+    logger.info('toggle_online', { from: online, to: nextState, profileId: profile?.id || null, trade: profile?.trade || null });
+    setOnline(nextState);
+
+    if (profile) {
+      const { error } = await supabase
+        .from('profiles')
+        .update({ is_online: nextState })
+        .eq('id', profile.id);
+
+      if (error) {
+        logger.error('toggle_online_update_failed', { profileId: profile.id, error });
+      } else {
+        logger.info('toggle_online_update_success', { profileId: profile.id, nextState });
+      }
+
+      // When going online, fetch existing pending jobs matching the engineer's trade
+      if (nextState) {
+        try {
+          logger.info('pending_jobs_lookup_start', { trade: profile.trade });
+          const { data: availableJobs } = await supabase
+            .from('jobs')
+            .select('*')
+            .eq('trade', profile.trade)
+            .eq('status', 'pending')
+            .is('engineer_id', null)
+            .order('created_at', { ascending: false })
+            .limit(1);
+
+          // If there's a pending job, show it
+          if (availableJobs && availableJobs.length > 0) {
+            logger.info('pending_job_found', { jobId: availableJobs[0].id, trade: availableJobs[0].trade });
+            navigation.navigate('JobAlert', { jobId: availableJobs[0].id });
+          } else {
+            logger.info('pending_job_not_found', { trade: profile.trade });
+          }
+        } catch (err) {
+          logger.error('pending_jobs_lookup_failed', { error: err });
+        }
+      }
+    }
+  };
+
+  if (loading) {
+    return (
+      <Screen style={{ justifyContent: 'center', alignItems: 'center' }}>
+        <ActivityIndicator size="large" color={colors.success} />
+      </Screen>
+    );
+  }
 
   return (
     <Screen>
       <ScrollView contentContainerStyle={{ padding: spacing.lg, paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
         <View style={styles.topRow}>
           <View>
-            <Text style={styles.hi}>Hi, {engineer.name.split(' ')[0]} 👋</Text>
-            <Text style={styles.sub}>{engineer.trade}</Text>
+            <Text style={styles.hi}>Hi, {profile?.name?.split(' ')[0] || 'Engineer'} 👋</Text>
+            <Text style={styles.sub}>{profile?.trade || 'General Handyman'}</Text>
           </View>
-          <Pressable
-            style={styles.simBtn}
-            onPress={() => navigation.navigate('JobAlert')}
-          >
-            <Ionicons name="flash" size={14} color={colors.warning} />
-            <Text style={styles.simTxt}>Simulate Job</Text>
-          </Pressable>
+          <View style={[styles.simBtn, { borderColor: online ? colors.success : colors.border }]}>
+            <Ionicons name={online ? 'radio-button-on' : 'radio-button-off'} size={14} color={online ? colors.success : colors.text_muted} />
+            <Text style={[styles.simTxt, { color: online ? colors.success : colors.text_muted }]}>
+              {online ? 'Online' : 'Offline'}
+            </Text>
+          </View>
         </View>
 
-        <AvailabilityToggle online={online} onToggle={() => setOnline((o) => !o)} />
+        <AvailabilityToggle online={online} onToggle={handleToggleOnline} />
 
         <Text style={styles.section}>Earnings</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.md }}>
@@ -108,9 +245,9 @@ export default function DashboardScreen({ navigation }) {
         <View style={styles.ratingCard}>
           <View style={styles.ratingBorder} />
           <View style={{ flex: 1, padding: spacing.lg }}>
-            <Text style={styles.ratingNum}>{engineer.rating}</Text>
-            <StarRating rating={engineer.rating} size={16} showNumber={false} />
-            <Text style={styles.ratingSub}>{engineer.totalJobs} reviews</Text>
+            <Text style={styles.ratingNum}>{Number(profile?.rating || 5.0).toFixed(1)}</Text>
+            <StarRating rating={profile?.rating || 5.0} size={16} showNumber={false} />
+            <Text style={styles.ratingSub}>{profile?.total_jobs || 0} jobs completed</Text>
           </View>
           <View style={styles.trophy}>
             <MaterialCommunityIcons name="trophy" size={34} color={colors.gold} />
@@ -118,20 +255,26 @@ export default function DashboardScreen({ navigation }) {
         </View>
 
         <Text style={styles.section}>Active Job</Text>
-        <View style={styles.activeJob}>
-          <View style={styles.activeTop}>
-            <Text style={styles.activeTitle}>{job.title}</Text>
-            <StatusChip status={job.status} size="sm" />
+        {activeJob ? (
+          <View style={styles.activeJob}>
+            <View style={styles.activeTop}>
+              <Text style={styles.activeTitle}>{activeJob.title}</Text>
+              <StatusChip status={activeJob.status} size="sm" />
+            </View>
+            <Text style={styles.activeMeta}>Job ID: {activeJob.id.substring(0, 8).toUpperCase()} · {activeJob.address}</Text>
+            <PrimaryButton
+              title="View Job Progress"
+              variant="solid"
+              icon="arrow-forward"
+              style={{ marginTop: spacing.md }}
+              onPress={() => navigation.navigate('ActiveJob', { jobId: activeJob.id })}
+            />
           </View>
-          <Text style={styles.activeMeta}>#{job.id} · {job.address}</Text>
-          <PrimaryButton
-            title="View Job"
-            variant="solid"
-            icon="arrow-forward"
-            style={{ marginTop: spacing.md }}
-            onPress={() => navigation.navigate('ActiveJob')}
-          />
-        </View>
+        ) : (
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptyTxt}>No active assignments. Go online to find available leads.</Text>
+          </View>
+        )}
       </ScrollView>
     </Screen>
   );
@@ -144,9 +287,9 @@ const styles = StyleSheet.create({
   simBtn: {
     flexDirection: 'row', alignItems: 'center', gap: 5,
     backgroundColor: colors.bg_card, paddingVertical: 8, paddingHorizontal: 12,
-    borderRadius: radius.full, borderWidth: 1, borderColor: colors.warning,
+    borderRadius: radius.full, borderWidth: 1,
   },
-  simTxt: { color: colors.warning, fontSize: 12, fontWeight: '700' },
+  simTxt: { fontSize: 12, fontWeight: '700' },
   toggleWrap: { borderRadius: radius.xl, marginBottom: spacing.xl },
   toggle: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.md,
@@ -183,4 +326,16 @@ const styles = StyleSheet.create({
   activeTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   activeTitle: { color: colors.text_primary, fontSize: 16, fontWeight: '700', flex: 1 },
   activeMeta: { color: colors.text_muted, fontSize: 13, marginTop: 6 },
+  emptyCard: {
+    backgroundColor: colors.bg_card,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.lg,
+  },
+  emptyTxt: {
+    color: colors.text_secondary,
+    fontSize: 13,
+    lineHeight: 19,
+  },
 });

@@ -1,12 +1,15 @@
-import React, { useRef, useState } from 'react';
-import { View, Text, StyleSheet, Pressable, Animated, TextInput } from 'react-native';
+import React, { useRef, useState, useEffect } from 'react';
+import { View, Text, StyleSheet, Pressable, Animated, TextInput, ActivityIndicator, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Screen from '../../components/Screen';
 import ScreenHeader from '../../components/ScreenHeader';
 import Avatar from '../../components/Avatar';
 import PrimaryButton from '../../components/PrimaryButton';
 import { colors, spacing, radius } from '../../theme';
-import { engineer } from '../../mock/data';
+import { supabase } from '../../supabaseClient';
+import { createLogger } from '../../utils/logger';
+
+const logger = createLogger('Customer/Rating');
 
 const TAGS = ['Professional', 'On Time', 'Clean Work', 'Fair Price', 'Friendly', 'Skilled'];
 
@@ -33,31 +36,104 @@ function Star({ index, rating, onPress }) {
   );
 }
 
-export default function RatingScreen({ navigation }) {
+export default function RatingScreen({ navigation, route }) {
+  const jobId = route.params?.jobId;
+  const engineerId = route.params?.engineerId;
+  const [engineer, setEngineer] = useState(null);
   const [rating, setRating] = useState(5);
   const [tags, setTags] = useState(['Professional', 'On Time']);
+  const [comment, setComment] = useState('');
   const [toast, setToast] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
   const toastA = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (engineerId) {
+      logger.info('rating_mount', { jobId, engineerId });
+      fetchEngineerContext();
+    } else {
+      logger.warn('rating_missing_engineer_id', { jobId });
+      setLoading(false);
+    }
+  }, [engineerId]);
+
+  const fetchEngineerContext = async () => {
+    try {
+      logger.info('rating_engineer_fetch_start', { engineerId });
+      const { data } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', engineerId)
+        .single();
+      if (data) {
+        logger.info('rating_engineer_fetch_success', { engineerId, name: data.name });
+        setEngineer(data);
+      }
+    } catch (err) {
+      logger.error('rating_engineer_fetch_failed', { engineerId, error: err });
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const toggleTag = (t) =>
     setTags((p) => (p.includes(t) ? p.filter((x) => x !== t) : [...p, t]));
 
-  const submit = () => {
-    setToast(true);
-    Animated.timing(toastA, { toValue: 1, duration: 300, useNativeDriver: true }).start();
-    setTimeout(() => {
-      navigation.navigate('CustomerTabs', { screen: 'Home' });
-    }, 1400);
+  const submit = async () => {
+    if (submitting) return;
+
+    try {
+      setSubmitting(true);
+      logger.info('rating_submit_start', { jobId, engineerId, rating, tagsCount: tags.length });
+      const { data: { user } } = await supabase.auth.getUser();
+
+      const payload = [
+        {
+          job_id: jobId,
+          engineer_id: engineerId,
+          customer_id: user?.id || null,
+          rating,
+          tags,
+          comment,
+        },
+      ];
+
+      logger.debug('rating_submit_payload', { payload });
+
+      const { error } = await supabase.from('reviews').insert(payload);
+
+      if (error) throw error;
+
+      logger.info('rating_submit_success', { jobId, engineerId });
+
+      setToast(true);
+      Animated.timing(toastA, { toValue: 1, duration: 300, useNativeDriver: true }).start();
+      setTimeout(() => {
+        navigation.navigate('CustomerTabs', { screen: 'Home' });
+      }, 1400);
+    } catch (err) {
+      logger.error('rating_submit_failed', { jobId, engineerId, error: err });
+      Alert.alert('Error', err.message || 'Unable to submit review');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
     <Screen>
       <ScreenHeader title="Rate Service" onBack={() => navigation.goBack()} />
+      {loading ? (
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+          <ActivityIndicator size="large" color={colors.purple} />
+        </View>
+      ) : (
+        <>
       <View style={styles.wrap}>
         <View style={styles.head}>
-          <Avatar name={engineer.name} size={80} />
-          <Text style={styles.name}>{engineer.name}</Text>
-          <Text style={styles.trade}>{engineer.trade}</Text>
+          <Avatar name={engineer?.name || 'Technician'} size={80} />
+          <Text style={styles.name}>{engineer?.name || 'Verified Specialist'}</Text>
+          <Text style={styles.trade}>{engineer?.trade || 'Handyman Service'}</Text>
         </View>
 
         <Text style={styles.q}>How was your experience?</Text>
@@ -88,10 +164,18 @@ export default function RatingScreen({ navigation }) {
           placeholder="Add a comment (optional)"
           placeholderTextColor={colors.text_muted}
           multiline
+          value={comment}
+          onChangeText={setComment}
         />
 
         <View style={{ flex: 1 }} />
-        <PrimaryButton title="Submit Review" variant="success" icon="checkmark-circle" onPress={submit} />
+        <PrimaryButton
+          title={submitting ? 'Submitting...' : 'Submit Review'}
+          variant="success"
+          icon="checkmark-circle"
+          onPress={submit}
+          disabled={submitting}
+        />
       </View>
 
       {toast && (
@@ -104,6 +188,8 @@ export default function RatingScreen({ navigation }) {
           <Ionicons name="checkmark-circle" size={20} color="#fff" />
           <Text style={styles.toastTxt}>Review submitted. Thank you!</Text>
         </Animated.View>
+      )}
+        </>
       )}
     </Screen>
   );

@@ -1,12 +1,15 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, Alert } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import Screen from '../../components/Screen';
 import ScreenHeader from '../../components/ScreenHeader';
 import Avatar from '../../components/Avatar';
 import PrimaryButton from '../../components/PrimaryButton';
 import { colors, spacing, radius } from '../../theme';
-import { job, triageBrief } from '../../mock/data';
+import { supabase } from '../../supabaseClient';
+import { createLogger } from '../../utils/logger';
+
+const logger = createLogger('Engineer/ActiveJob');
 
 const STAGES = [
   { key: 'arrive', label: "I've Arrived", variant: 'solid' },
@@ -14,25 +17,106 @@ const STAGES = [
   { key: 'complete', label: 'Mark Complete', variant: 'success' },
 ];
 
-export default function ActiveJobScreen({ navigation }) {
+export default function ActiveJobScreen({ navigation, route }) {
+  const jobId = route?.params?.jobId;
+  const [job, setJob] = useState(null);
   const [stage, setStage] = useState(0);
   const [photos, setPhotos] = useState([false, false, false, false]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const fetchJob = async () => {
+      try {
+        setLoading(true);
+        logger.info('active_job_fetch_start', { jobId });
+        if (!jobId) {
+          logger.warn('active_job_missing_job_id');
+          setLoading(false);
+          return;
+        }
+        const { data, error } = await supabase.from('jobs').select('*').eq('id', jobId).single();
+        if (error) {
+          logger.error('active_job_fetch_failed', { jobId, error });
+        }
+        if (data) {
+          logger.info('active_job_fetch_success', { jobId: data.id, status: data.status, engineerId: data.engineer_id || null });
+          setJob(data);
+        } else {
+          logger.warn('active_job_no_data', { jobId });
+        }
+      } catch (err) {
+        logger.error('active_job_fetch_exception', { jobId, error: err });
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchJob();
+  }, [jobId]);
 
   const current = STAGES[stage];
   const photoFilled = photos.some(Boolean);
   const isComplete = current.key === 'complete';
   const disabled = isComplete && !photoFilled;
 
-  const handleCta = () => {
+  const handleCta = async () => {
     if (stage < STAGES.length - 1) {
+      logger.debug('active_job_stage_advance', { jobId: job?.id || jobId || null, fromStage: stage, toStage: stage + 1 });
       setStage((s) => s + 1);
-    } else if (!disabled) {
+      return;
+    }
+
+    if (disabled) return;
+
+    // finalise job
+    try {
+      setSaving(true);
+      const jobIdToUpdate = job?.id;
+      if (!jobIdToUpdate) {
+        logger.warn('active_job_update_missing_job');
+        Alert.alert('Error', 'No job loaded');
+        return;
+      }
+      logger.info('active_job_complete_start', { jobId: jobIdToUpdate });
+      const { error } = await supabase.from('jobs').update({ status: 'completed' }).eq('id', jobIdToUpdate);
+      if (error) {
+        logger.error('active_job_complete_failed', { jobId: jobIdToUpdate, error });
+        throw error;
+      }
+      logger.info('active_job_complete_success', { jobId: jobIdToUpdate });
       navigation.navigate('EngineerTabs', { screen: 'Dashboard' });
+    } catch (err) {
+      logger.error('active_job_complete_exception', { jobId: job?.id || null, error: err });
+      Alert.alert('Error', err.message || 'Unable to update job');
+    } finally {
+      setSaving(false);
     }
   };
 
   const fillPhoto = (i) =>
     setPhotos((p) => p.map((v, idx) => (idx === i ? true : v)));
+
+  if (loading) {
+    return (
+      <Screen>
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+          <ActivityIndicator size="large" color={colors.purple} />
+        </View>
+      </Screen>
+    );
+  }
+
+  if (!job) {
+    return (
+      <Screen>
+        <View style={{ padding: spacing.lg }}>
+          <Text style={{ color: colors.text_primary }}>Job not found.</Text>
+          <PrimaryButton title="Go Back" onPress={() => navigation.goBack()} style={{ marginTop: spacing.md }} />
+        </View>
+      </Screen>
+    );
+  }
 
   return (
     <Screen>
@@ -45,9 +129,9 @@ export default function ActiveJobScreen({ navigation }) {
         <View style={styles.card}>
           <Text style={styles.cardLabel}>CUSTOMER</Text>
           <View style={styles.custRow}>
-            <Avatar name={job.customer} size={48} />
+            <Avatar name={job.customer || job.customer_name || 'Customer'} size={48} />
             <View style={{ flex: 1 }}>
-              <Text style={styles.custName}>{job.customer}</Text>
+              <Text style={styles.custName}>{job.customer || job.customer_name || 'Customer'}</Text>
               <Text style={styles.custAddr}>{job.address}</Text>
             </View>
           </View>
@@ -63,10 +147,10 @@ export default function ActiveJobScreen({ navigation }) {
 
         <View style={styles.card}>
           <Text style={styles.cardLabel}>JOB DETAILS</Text>
-          <Text style={styles.jobTitle}>{job.title}</Text>
-          <Detail icon="alert-circle-outline" text={`${triageBrief.faultType} · ${triageBrief.severity}`} />
-          <Detail icon="time-outline" text={`Est. ${triageBrief.estimatedDuration}`} />
-          <Detail icon="cash-outline" text={`Quoted PKR ${job.quotedAmount.toLocaleString()}`} />
+          <Text style={styles.jobTitle}>{job.title || job.service}</Text>
+          <Detail icon="alert-circle-outline" text={`${job.triage_brief?.faultType || ''} · ${job.triage_brief?.severity || ''}`} />
+          <Detail icon="time-outline" text={`Est. ${job.triage_brief?.estimatedDuration || '—'}`} />
+          <Detail icon="cash-outline" text={`Quoted PKR ${Number(job.quoted_amount || job.quotedAmount || 0).toLocaleString()}`} />
         </View>
 
         <View style={styles.card}>

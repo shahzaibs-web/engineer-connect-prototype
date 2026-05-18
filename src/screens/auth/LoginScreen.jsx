@@ -1,19 +1,63 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TextInput, ScrollView, Pressable, KeyboardAvoidingView, Platform } from 'react-native';
 import { MaterialCommunityIcons, Ionicons } from '@expo/vector-icons';
+import { Controller, useForm } from 'react-hook-form';
 import Screen from '../../components/Screen';
 import ScreenHeader from '../../components/ScreenHeader';
 import PrimaryButton from '../../components/PrimaryButton';
 import { colors, spacing, radius } from '../../theme';
+import { supabase } from '../../supabaseClient';
+import { createLogger, maskEmail } from '../../utils/logger';
+
+const logger = createLogger('Auth/Login');
 
 export default function LoginScreen({ navigation, route }) {
   const role = route?.params?.role || 'customer';
   const accent = role === 'engineer' ? colors.success : colors.purple;
-  const target = role === 'engineer' ? 'EngineerApp' : 'CustomerApp';
 
-  const [phone, setPhone] = useState('');
-  const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
+  const {
+    control,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm({
+    defaultValues: { email: '', password: '' },
+  });
+
+  const handleLogin = async ({ email, password }) => {
+    logger.info('login_attempt', { email: maskEmail(email), role });
+
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email,
+      password,
+    });
+
+    if (error) {
+      logger.error('login_failed', { email: maskEmail(email), error });
+      alert(error.message);
+      return;
+    }
+
+    logger.info('login_success', { userId: data?.user?.id, session: Boolean(data?.session) });
+
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('role')
+      .eq('id', data.user.id)
+      .single();
+
+    logger.debug('profile_lookup_complete', { userId: data.user.id, profileRole: profile?.role || null });
+
+    if (profile) {
+      if (profile.role === 'customer') {
+        logger.info('navigate_app', { target: 'CustomerApp' });
+        navigation.replace('CustomerApp');
+      } else {
+        logger.info('navigate_app', { target: 'EngineerApp' });
+        navigation.replace('EngineerApp');
+      }
+    }
+  };
 
   return (
     <Screen>
@@ -39,38 +83,57 @@ export default function LoginScreen({ navigation, route }) {
             Log in to continue as {role === 'engineer' ? 'an engineer' : 'a customer'}.
           </Text>
 
-          <Text style={styles.label}>Phone number</Text>
-          <View style={styles.inputWrap}>
-            <Text style={styles.cc}>+92</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="300 1234567"
-              placeholderTextColor={colors.text_muted}
-              keyboardType="phone-pad"
-              value={phone}
-              onChangeText={setPhone}
-            />
-          </View>
+          <Text style={styles.label}>Email</Text>
+          <Controller
+            control={control}
+            name="email"
+            rules={{ required: 'Email required' }}
+            render={({ field: { onChange, onBlur, value } }) => (
+              <View style={[styles.inputWrap, errors.email && styles.inputWrapError]}>
+                <Ionicons name="mail-outline" size={18} color={colors.text_muted} />
+                <TextInput
+                  style={styles.input}
+                  placeholder="e.g. ahmed@email.com"
+                  placeholderTextColor={colors.text_muted}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  value={value}
+                  onBlur={onBlur}
+                  onChangeText={onChange}
+                />
+              </View>
+            )}
+          />
+          {errors.email ? <Text style={styles.errorText}>{errors.email.message}</Text> : null}
 
           <Text style={styles.label}>Password</Text>
-          <View style={styles.inputWrap}>
-            <Ionicons name="lock-closed-outline" size={18} color={colors.text_muted} />
-            <TextInput
-              style={styles.input}
-              placeholder="Enter password"
-              placeholderTextColor={colors.text_muted}
-              secureTextEntry={!show}
-              value={password}
-              onChangeText={setPassword}
-            />
-            <Pressable onPress={() => setShow((s) => !s)} hitSlop={8}>
-              <Ionicons
-                name={show ? 'eye-off-outline' : 'eye-outline'}
-                size={18}
-                color={colors.text_muted}
-              />
-            </Pressable>
-          </View>
+          <Controller
+            control={control}
+            name="password"
+            rules={{ required: 'Password required' }}
+            render={({ field: { onChange, onBlur, value } }) => (
+              <View style={[styles.inputWrap, errors.password && styles.inputWrapError]}>
+                <Ionicons name="lock-closed-outline" size={18} color={colors.text_muted} />
+                <TextInput
+                  style={styles.input}
+                  placeholder="Enter password"
+                  placeholderTextColor={colors.text_muted}
+                  secureTextEntry={!show}
+                  value={value}
+                  onBlur={onBlur}
+                  onChangeText={onChange}
+                />
+                <Pressable onPress={() => setShow((s) => !s)} hitSlop={8}>
+                  <Ionicons
+                    name={show ? 'eye-off-outline' : 'eye-outline'}
+                    size={18}
+                    color={colors.text_muted}
+                  />
+                </Pressable>
+              </View>
+            )}
+          />
+          {errors.password ? <Text style={styles.errorText}>{errors.password.message}</Text> : null}
 
           <Pressable style={styles.forgot}>
             <Text style={[styles.forgotTxt, { color: accent }]}>Forgot password?</Text>
@@ -81,9 +144,8 @@ export default function LoginScreen({ navigation, route }) {
             variant={role === 'engineer' ? 'success' : 'solid'}
             icon="arrow-forward"
             style={{ marginTop: spacing.lg }}
-            onPress={() =>
-              navigation.reset({ index: 0, routes: [{ name: target }] })
-            }
+            onPress={handleSubmit(handleLogin)}
+            disabled={isSubmitting}
           />
 
           <View style={styles.divider}>
@@ -96,9 +158,7 @@ export default function LoginScreen({ navigation, route }) {
             title="Continue with Google"
             variant="outline"
             icon="logo-google"
-            onPress={() =>
-              navigation.reset({ index: 0, routes: [{ name: target }] })
-            }
+            onPress={handleSubmit(handleLogin)}
           />
 
           <View style={styles.footer}>
@@ -127,8 +187,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md, height: 52,
     borderWidth: 1, borderColor: colors.border,
   },
+  inputWrapError: { borderColor: colors.error || '#ff5a5f' },
   cc: { color: colors.text_secondary, fontSize: 15, fontWeight: '700' },
   input: { flex: 1, color: colors.text_primary, fontSize: 15 },
+  errorText: { color: colors.error || '#ff5a5f', fontSize: 12, marginTop: 6 },
   forgot: { alignSelf: 'flex-end', marginTop: spacing.md },
   forgotTxt: { fontSize: 13, fontWeight: '700' },
   divider: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginVertical: spacing.lg },
