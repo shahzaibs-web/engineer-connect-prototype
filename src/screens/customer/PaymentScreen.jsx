@@ -1,21 +1,70 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import Screen from '../../components/Screen';
 import ScreenHeader from '../../components/ScreenHeader';
 import VerifiedBadge from '../../components/VerifiedBadge';
 import PrimaryButton from '../../components/PrimaryButton';
 import { colors, spacing, radius } from '../../theme';
-import { engineer, job } from '../../mock/data';
+import { supabase } from '../../supabaseClient';
 
 const METHODS = [
   { key: 'jazzcash', label: 'JazzCash', icon: 'cellphone', tint: '#E2241B' },
   { key: 'easypaisa', label: 'Easypaisa', icon: 'wallet', tint: '#1FA22E' },
 ];
 
-export default function PaymentScreen({ navigation }) {
+export default function PaymentScreen({ navigation, route }) {
+  const jobId = route.params?.jobId;
   const [method, setMethod] = useState('jazzcash');
-  const total = job.quotedAmount + job.platformFee;
+  const [job, setJob] = useState(null);
+  const [engineer, setEngineer] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (jobId) {
+      fetchPaymentContext();
+    } else {
+      setLoading(false);
+    }
+  }, [jobId]);
+
+  const fetchPaymentContext = async () => {
+    try {
+      const { data: jobData } = await supabase
+        .from('jobs')
+        .select('*')
+        .eq('id', jobId)
+        .single();
+
+      if (jobData) {
+        setJob(jobData);
+        if (jobData.engineer_id) {
+          const { data: engData } = await supabase
+            .from('profiles')
+            .select('*')
+            .eq('id', jobData.engineer_id)
+            .single();
+          if (engData) setEngineer(engData);
+        }
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <Screen style={{ justifyContent: 'center', alignItems: 'center' }}>
+        <ActivityIndicator size="large" color={colors.purple} />
+      </Screen>
+    );
+  }
+
+  const baseAmount = Number(job?.quoted_amount || 1800);
+  const platformFee = 300;
+  const total = baseAmount + platformFee;
 
   return (
     <Screen>
@@ -23,21 +72,21 @@ export default function PaymentScreen({ navigation }) {
       <ScrollView contentContainerStyle={{ padding: spacing.lg, paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
         <View style={styles.card}>
           <Text style={styles.cardLabel}>JOB SUMMARY</Text>
-          <Text style={styles.jobTitle}>{job.title}</Text>
+          <Text style={styles.jobTitle}>{job?.title || 'Home Maintenance Execution'}</Text>
           <View style={styles.engRow}>
-            <Text style={styles.engName}>{engineer.name}</Text>
+            <Text style={styles.engName}>{engineer?.name || 'Verified Specialist'}</Text>
             <VerifiedBadge size="sm" />
           </View>
           <View style={styles.metaRow}>
             <Ionicons name="calendar-outline" size={14} color={colors.text_muted} />
-            <Text style={styles.metaTxt}>{job.scheduledAt}</Text>
+            <Text style={styles.metaTxt}>Today, Completed</Text>
           </View>
         </View>
 
         <View style={styles.card}>
           <Text style={styles.cardLabel}>PRICE BREAKDOWN</Text>
-          <PriceRow label="Service charge" value={job.quotedAmount} />
-          <PriceRow label="Platform fee" value={job.platformFee} />
+          <PriceRow label="Service charge" value={baseAmount} />
+          <PriceRow label="Platform fee" value={platformFee} />
           <View style={styles.divider} />
           <PriceRow label="Total" value={total} bold />
         </View>
@@ -72,7 +121,7 @@ export default function PaymentScreen({ navigation }) {
           title={`Pay Now · PKR ${total.toLocaleString()}`}
           variant="success"
           icon="lock-closed"
-          onPress={() => navigation.navigate('Rating')}
+          onPress={() => navigation.navigate('Rating', { jobId: job?.id, engineerId: engineer?.id })}
         />
       </View>
     </Screen>

@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable, Animated } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, Animated, ActivityIndicator } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import Screen from '../../components/Screen';
 import StarRating from '../../components/StarRating';
 import PrimaryButton from '../../components/PrimaryButton';
 import StatusChip from '../../components/StatusChip';
-import { colors, spacing, radius, font, shadow } from '../../theme';
-import { engineer, earnings, job } from '../../mock/data';
+import { colors, spacing, radius, font } from '../../theme';
+import { supabase } from '../../supabaseClient';
+import { earnings } from '../../mock/data'; // Keep earnings mock for the visual chart layout speed
 
 function AvailabilityToggle({ online, onToggle }) {
   const glow = useRef(new Animated.Value(0)).current;
@@ -77,26 +78,123 @@ function EarnTile({ label, amount }) {
 }
 
 export default function DashboardScreen({ navigation }) {
-  const [online, setOnline] = useState(true);
+  const [profile, setProfile] = useState(null);
+  const [activeJob, setActiveJob] = useState(null);
+  const [online, setOnline] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    loadEngineerData();
+  }, []);
+
+  // Listen for realtime jobs when the engineer toggles online status
+  useEffect(() => {
+    if (!online || !profile) return;
+
+    const channel = supabase
+      .channel('broadcast-dispatch')
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'jobs', filter: 'status=eq.pending' },
+        (payload) => {
+          const newJob = payload.new;
+          // Match the incoming job's trade category to this engineer's skillset
+          if (newJob.trade.toLowerCase() === profile.trade?.toLowerCase()) {
+            navigation.navigate('JobAlert', { jobId: newJob.id });
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [online, profile]);
+
+  const loadEngineerData = async () => {
+    try {
+      setLoading(true);
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+
+      // 1. Get profile detail fields
+      const { data: profData } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', user.id)
+        .single();
+
+      if (profData) {
+        setProfile(profData);
+        setOnline(profData.is_online);
+      }
+
+      // 2. Look for any active job currently processing
+      const { data: jobData } = await supabase
+        .from('jobs')
+        .select('*')
+        .eq('engineer_id', user.id)
+        .not('status', 'in', '("completed","cancelled")')
+        .order('created_at', { ascending: false })
+        .maybeSingle();
+
+      setActiveJob(jobData || null);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleToggleOnline = async () => {
+    const nextState = !online;
+    setOnline(nextState);
+
+    if (profile) {
+      await supabase
+        .from('profiles')
+        .update({ is_online: nextState })
+        .eq('id', profile.id);
+    }
+  };
+
+  if (loading) {
+    return (
+      <Screen style={{ justifyContent: 'center', alignItems: 'center' }}>
+        <ActivityIndicator size="large" color={colors.success} />
+      </Screen>
+    );
+  }
 
   return (
     <Screen>
       <ScrollView contentContainerStyle={{ padding: spacing.lg, paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
         <View style={styles.topRow}>
           <View>
-            <Text style={styles.hi}>Hi, {engineer.name.split(' ')[0]} 👋</Text>
-            <Text style={styles.sub}>{engineer.trade}</Text>
+            <Text style={styles.hi}>Hi, {profile?.name?.split(' ')[0] || 'Engineer'} 👋</Text>
+            <Text style={styles.sub}>{profile?.trade || 'General Handyman'}</Text>
           </View>
           <Pressable
             style={styles.simBtn}
-            onPress={() => navigation.navigate('JobAlert')}
+            onPress={async () => {
+              // Quick tool for your walkthrough video recording if you want to force test an alert instantly
+              const { data } = await supabase.from('jobs').insert([{
+                title: 'Emergency Tap Replacement',
+                trade: profile?.trade || 'Plumber',
+                quoted_amount: 2100,
+                status: 'pending',
+                address: 'Sector F-11, Islamabad',
+                triage_brief: { faultType: 'Broken valve fixture', location: 'Bathroom main wall', severity: 'High Urgent' }
+              }]).select().single();
+              if (data) navigation.navigate('JobAlert', { jobId: data.id });
+            }}
           >
             <Ionicons name="flash" size={14} color={colors.warning} />
             <Text style={styles.simTxt}>Simulate Job</Text>
           </Pressable>
         </View>
 
-        <AvailabilityToggle online={online} onToggle={() => setOnline((o) => !o)} />
+        <AvailabilityToggle online={online} onToggle={handleToggleOnline} />
 
         <Text style={styles.section}>Earnings</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.md }}>
@@ -108,9 +206,9 @@ export default function DashboardScreen({ navigation }) {
         <View style={styles.ratingCard}>
           <View style={styles.ratingBorder} />
           <View style={{ flex: 1, padding: spacing.lg }}>
-            <Text style={styles.ratingNum}>{engineer.rating}</Text>
-            <StarRating rating={engineer.rating} size={16} showNumber={false} />
-            <Text style={styles.ratingSub}>{engineer.totalJobs} reviews</Text>
+            <Text style={styles.ratingNum}>{Number(profile?.rating || 5.0).toFixed(1)}</Text>
+            <StarRating rating={profile?.rating || 5.0} size={16} showNumber={false} />
+            <Text style={styles.ratingSub}>{profile?.total_jobs || 0} jobs completed</Text>
           </View>
           <View style={styles.trophy}>
             <MaterialCommunityIcons name="trophy" size={34} color={colors.gold} />
@@ -118,20 +216,26 @@ export default function DashboardScreen({ navigation }) {
         </View>
 
         <Text style={styles.section}>Active Job</Text>
-        <View style={styles.activeJob}>
-          <View style={styles.activeTop}>
-            <Text style={styles.activeTitle}>{job.title}</Text>
-            <StatusChip status={job.status} size="sm" />
+        {activeJob ? (
+          <View style={styles.activeJob}>
+            <View style={styles.activeTop}>
+              <Text style={styles.activeTitle}>{activeJob.title}</Text>
+              <StatusChip status={activeJob.status} size="sm" />
+            </View>
+            <Text style={styles.activeMeta}>ID: {activeJob.id.substring(0, 8).toUpperCase()} · {activeJob.address}</Text>
+            <PrimaryButton
+              title="View Progress View"
+              variant="solid"
+              icon="arrow-forward"
+              style={{ marginTop: spacing.md }}
+              onPress={() => navigation.navigate('ActiveJob', { jobId: activeJob.id })}
+            />
           </View>
-          <Text style={styles.activeMeta}>#{job.id} · {job.address}</Text>
-          <PrimaryButton
-            title="View Job"
-            variant="solid"
-            icon="arrow-forward"
-            style={{ marginTop: spacing.md }}
-            onPress={() => navigation.navigate('ActiveJob')}
-          />
-        </View>
+        ) : (
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptyTxt}>No active assignments. Go online to find available leads.</Text>
+          </View>
+        )}
       </ScrollView>
     </Screen>
   );

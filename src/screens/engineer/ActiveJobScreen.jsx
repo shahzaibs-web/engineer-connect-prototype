@@ -1,12 +1,12 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, Alert } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import Screen from '../../components/Screen';
 import ScreenHeader from '../../components/ScreenHeader';
 import Avatar from '../../components/Avatar';
 import PrimaryButton from '../../components/PrimaryButton';
 import { colors, spacing, radius } from '../../theme';
-import { job, triageBrief } from '../../mock/data';
+import { supabase } from '../../supabaseClient';
 
 const STAGES = [
   { key: 'arrive', label: "I've Arrived", variant: 'solid' },
@@ -15,24 +15,96 @@ const STAGES = [
 ];
 
 export default function ActiveJobScreen({ navigation }) {
+  const jobId = navigation.getParam ? navigation.getParam('jobId') : null;
+  const [job, setJob] = useState(null);
   const [stage, setStage] = useState(0);
   const [photos, setPhotos] = useState([false, false, false, false]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const id = jobId || (typeof navigation?.getState === 'function' && null);
+    // try route param
+    const routeJobId = (navigation?.dangerouslyGetState && null) || null;
+    const useId = jobId || (routeJobId ? routeJobId : null);
+
+    const fetchJob = async () => {
+      try {
+        setLoading(true);
+        const idToFetch = jobId || (route?.params && route.params.jobId) || null;
+        if (!idToFetch) {
+          setLoading(false);
+          return;
+        }
+        const { data } = await supabase.from('jobs').select('*').eq('id', idToFetch).single();
+        if (data) setJob(data);
+      } catch (err) {
+        console.error(err);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchJob();
+  }, []);
+
+  // helper to get param from route if available
+  const route = (navigation && navigation.getState && navigation) ? null : null;
 
   const current = STAGES[stage];
   const photoFilled = photos.some(Boolean);
   const isComplete = current.key === 'complete';
   const disabled = isComplete && !photoFilled;
 
-  const handleCta = () => {
+  const handleCta = async () => {
     if (stage < STAGES.length - 1) {
       setStage((s) => s + 1);
-    } else if (!disabled) {
+      return;
+    }
+
+    if (disabled) return;
+
+    // finalise job
+    try {
+      setSaving(true);
+      const jobIdToUpdate = job?.id;
+      if (!jobIdToUpdate) {
+        Alert.alert('Error', 'No job loaded');
+        return;
+      }
+      await supabase.from('jobs').update({ status: 'completed' }).eq('id', jobIdToUpdate);
       navigation.navigate('EngineerTabs', { screen: 'Dashboard' });
+    } catch (err) {
+      console.error(err);
+      Alert.alert('Error', err.message || 'Unable to update job');
+    } finally {
+      setSaving(false);
     }
   };
 
   const fillPhoto = (i) =>
     setPhotos((p) => p.map((v, idx) => (idx === i ? true : v)));
+
+  if (loading) {
+    return (
+      <Screen>
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+          <ActivityIndicator size="large" color={colors.purple} />
+        </View>
+      </Screen>
+    );
+  }
+
+  if (!job) {
+    return (
+      <Screen>
+        <View style={{ padding: spacing.lg }}>
+          <Text style={{ color: colors.text_primary }}>Job not found.</Text>
+          <PrimaryButton title="Go Back" onPress={() => navigation.goBack()} style={{ marginTop: spacing.md }} />
+        </View>
+      </Screen>
+    );
+  }
 
   return (
     <Screen>
@@ -45,9 +117,9 @@ export default function ActiveJobScreen({ navigation }) {
         <View style={styles.card}>
           <Text style={styles.cardLabel}>CUSTOMER</Text>
           <View style={styles.custRow}>
-            <Avatar name={job.customer} size={48} />
+            <Avatar name={job.customer || job.customer_name || 'Customer'} size={48} />
             <View style={{ flex: 1 }}>
-              <Text style={styles.custName}>{job.customer}</Text>
+              <Text style={styles.custName}>{job.customer || job.customer_name || 'Customer'}</Text>
               <Text style={styles.custAddr}>{job.address}</Text>
             </View>
           </View>
@@ -63,10 +135,10 @@ export default function ActiveJobScreen({ navigation }) {
 
         <View style={styles.card}>
           <Text style={styles.cardLabel}>JOB DETAILS</Text>
-          <Text style={styles.jobTitle}>{job.title}</Text>
-          <Detail icon="alert-circle-outline" text={`${triageBrief.faultType} · ${triageBrief.severity}`} />
-          <Detail icon="time-outline" text={`Est. ${triageBrief.estimatedDuration}`} />
-          <Detail icon="cash-outline" text={`Quoted PKR ${job.quotedAmount.toLocaleString()}`} />
+          <Text style={styles.jobTitle}>{job.title || job.service}</Text>
+          <Detail icon="alert-circle-outline" text={`${job.triage_brief?.faultType || ''} · ${job.triage_brief?.severity || ''}`} />
+          <Detail icon="time-outline" text={`Est. ${job.triage_brief?.estimatedDuration || '—'}`} />
+          <Detail icon="cash-outline" text={`Quoted PKR ${Number(job.quoted_amount || job.quotedAmount || 0).toLocaleString()}`} />
         </View>
 
         <View style={styles.card}>

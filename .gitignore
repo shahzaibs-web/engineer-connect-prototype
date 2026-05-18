@@ -6,7 +6,6 @@ node_modules/
 dist/
 web-build/
 expo-env.d.ts
-.history
 
 # native
 *.orig.*
@@ -37,3 +36,5 @@ yarn-error.*
 # IDE
 .idea/
 .vscode/
+.history
+temp.txt

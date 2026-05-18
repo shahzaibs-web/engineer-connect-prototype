@@ -1,12 +1,100 @@
-import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, Text, StyleSheet, ActivityIndicator, Alert } from 'react-native';
 import { CountdownCircleTimer } from 'react-native-countdown-circle-timer';
 import { MaterialCommunityIcons, Ionicons } from '@expo/vector-icons';
 import PrimaryButton from '../../components/PrimaryButton';
 import { colors, spacing, radius } from '../../theme';
-import { job, triageBrief } from '../../mock/data';
+import { supabase } from '../../supabaseClient';
 
-export default function JobAlertScreen({ navigation }) {
+export default function JobAlertScreen({ navigation, route }) {
+  const jobId = route.params?.jobId;
+  const [liveJob, setLiveJob] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [isAccepting, setIsAccepting] = useState(false);
+
+  useEffect(() => {
+    if (jobId) {
+      fetchAlertDetails();
+    } else {
+      setLoading(false);
+    }
+  }, [jobId]);
+
+  const fetchAlertDetails = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('jobs')
+        .select('*')
+        .eq('id', jobId)
+        .single();
+
+      if (data) {
+        setLiveJob(data);
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleAcceptJob = async () => {
+    if (!liveJob || isAccepting) return;
+    setIsAccepting(true);
+
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) {
+        Alert.alert('Error', 'Authentication session lost.');
+        return;
+      }
+
+      // Invoke our atomic PostgreSQL function to race for the acceptance lock
+      const { data: lockWon, error } = await supabase.rpc('accept_job', {
+        target_job_id: liveJob.id,
+        target_engineer_id: user.id
+      });
+
+      if (error) throw error;
+
+      if (lockWon) {
+        // If true, you locked down the job assignment successfully
+        navigation.replace('ActiveJob', { jobId: liveJob.id });
+      } else {
+        // If false, another technician clicked accept a fraction of a second quicker
+        Alert.alert(
+          'Job Unavailable',
+          'Ah, another engineer accepted this request just ahead of you!',
+          [{ text: 'Return to Dashboard', onPress: () => navigation.goBack() }]
+        );
+      }
+    } catch (err) {
+      Alert.alert('Error', err.message);
+    } finally {
+      setIsAccepting(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <View style={[styles.bg, { justifyContent: 'center', alignItems: 'center' }]}>
+        <ActivityIndicator size="large" color={colors.purple_light} />
+      </View>
+    );
+  }
+
+  // Fallback state if no job row can be resolved
+  if (!liveJob) {
+    return (
+      <View style={styles.bg}>
+        <Text style={styles.sub}>No active job request data found.</Text>
+        <PrimaryButton title="Go Back" onPress={() => navigation.goBack()} style={{ marginTop: spacing.md }} />
+      </View>
+    );
+  }
+
+  const brief = liveJob.triage_brief || {};
+
   return (
     <View style={styles.bg}>
       <View style={styles.glow} />
@@ -18,7 +106,7 @@ export default function JobAlertScreen({ navigation }) {
 
       <View style={styles.timer}>
         <CountdownCircleTimer
-          isPlaying
+          isPlaying={!isAccepting}
           duration={45}
           colors={[colors.success, colors.warning, colors.danger]}
           colorsTime={[45, 20, 0]}
@@ -42,33 +130,37 @@ export default function JobAlertScreen({ navigation }) {
             <MaterialCommunityIcons name="pipe-wrench" size={26} color={colors.purple_light} />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.service}>{job.service}</Text>
+            <Text style={styles.service}>{liveJob.trade}</Text>
             <View style={styles.locRow}>
               <Ionicons name="location" size={13} color={colors.text_muted} />
-              <Text style={styles.loc}>G-10 Markaz, Islamabad · 1.4 km away</Text>
+              <Text style={styles.loc} numberOfLines={1}>
+                {liveJob.address}
+              </Text>
             </View>
           </View>
-          <Text style={styles.amount}>PKR {job.quotedAmount.toLocaleString()}</Text>
+          <Text style={styles.amount}>PKR {Number(liveJob.quoted_amount).toLocaleString()}</Text>
         </View>
         <View style={styles.briefBox}>
           <Text style={styles.briefTxt}>
-            "{triageBrief.faultType} at {triageBrief.location}. {triageBrief.severity} severity, est. {triageBrief.estimatedDuration}."
+            "{brief.faultType || liveJob.title} at {brief.location || 'Assigned Site'}. {brief.severity || 'Moderate'} severity, estimated execution time {brief.estimatedDuration || '45 mins'}."
           </Text>
         </View>
       </View>
 
       <View style={styles.actions}>
         <PrimaryButton
-          title="Accept Job"
+          title={isAccepting ? "Locking Assignment..." : "Accept Job"}
           variant="success"
-          icon="checkmark-circle"
+          icon={isAccepting ? null : "checkmark-circle"}
           height={56}
-          onPress={() => navigation.replace('ActiveJob')}
+          disabled={isAccepting}
+          onPress={handleAcceptJob}
         />
         <PrimaryButton
           title="Decline"
           variant="outline"
           height={46}
+          disabled={isAccepting}
           style={{ marginTop: spacing.md, borderColor: colors.border }}
           onPress={() => navigation.goBack()}
         />

@@ -1,11 +1,11 @@
-import React, { useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, Pressable, Animated } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { View, Text, StyleSheet, Pressable, Animated, ActivityIndicator } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import Screen from '../../components/Screen';
 import EngineerCard from '../../components/EngineerCard';
 import PrimaryButton from '../../components/PrimaryButton';
 import { colors, spacing, radius } from '../../theme';
-import { engineer, job } from '../../mock/data';
+import { supabase } from '../../supabaseClient';
 
 const STEPS = [
   { key: 'accepted', label: 'Accepted', icon: 'checkmark' },
@@ -14,7 +14,7 @@ const STEPS = [
   { key: 'completed', label: 'Done', icon: 'flag' },
 ];
 
-function MapMock() {
+function MapMock({ engineerName, eta }) {
   const ring = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     Animated.loop(
@@ -26,7 +26,6 @@ function MapMock() {
 
   return (
     <View style={styles.map}>
-      {/* faux streets */}
       {[80, 170, 260].map((t) => (
         <View key={`h${t}`} style={[styles.street, { top: t, left: 0, right: 0, height: 14 }]} />
       ))}
@@ -35,7 +34,6 @@ function MapMock() {
       ))}
       <View style={styles.routeLine} />
 
-      {/* customer pin */}
       <View style={[styles.pin, { bottom: 60, right: 70 }]}>
         <View style={styles.custPin}>
           <Ionicons name="home" size={14} color="#fff" />
@@ -43,37 +41,117 @@ function MapMock() {
         <Text style={styles.pinLabel}>You</Text>
       </View>
 
-      {/* engineer pin with pulse */}
       <View style={[styles.pin, { top: 70, left: 60 }]}>
         <Animated.View style={[styles.pulseRing, { transform: [{ scale }], opacity }]} />
         <View style={styles.engPin}>
           <MaterialCommunityIcons name="van-utility" size={16} color="#fff" />
         </View>
-        <Text style={styles.pinLabel}>{engineer.name.split(' ')[0]}</Text>
+        <Text style={styles.pinLabel}>{engineerName || 'Engineer'}</Text>
       </View>
 
       <View style={styles.etaPill}>
         <Ionicons name="time" size={13} color="#fff" />
-        <Text style={styles.etaPillTxt}>{engineer.eta} away</Text>
+        <Text style={styles.etaPillTxt}>{eta || '—'} away</Text>
       </View>
     </View>
   );
 }
 
-export default function JobTrackingScreen({ navigation }) {
+export default function JobTrackingScreen({ navigation, route }) {
+  const jobId = route.params?.jobId;
+  const [job, setJob] = useState(null);
+  const [engineer, setEngineer] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!jobId) {
+      setLoading(false);
+      return;
+    }
+
+    fetchTrackingDetails();
+
+    // Setup a real-time web socket channel for status updates
+    const trackingChannel = supabase
+      .channel(`job-tracking-${jobId}`)
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'jobs', filter: `id=eq.${jobId}` },
+        (payload) => {
+          setJob(payload.new);
+          // If the profile record hasn't been loaded yet, fetch it now
+          if (payload.new.engineer_id && !engineer) {
+            fetchEngineerProfile(payload.new.engineer_id);
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(trackingChannel);
+    };
+  }, [jobId]);
+
+  const fetchTrackingDetails = async () => {
+    try {
+      const { data: jobData } = await supabase
+        .from('jobs')
+        .select('*')
+        .eq('id', jobId)
+        .single();
+
+      if (jobData) {
+        setJob(jobData);
+        if (jobData.engineer_id) {
+          await fetchEngineerProfile(jobData.engineer_id);
+        }
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const fetchEngineerProfile = async (engineerId) => {
+    const { data } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', engineerId)
+      .single();
+    if (data) setEngineer(data);
+  };
+
+  if (loading) {
+    return (
+      <Screen style={{ justifyContent: 'center', alignItems: 'center' }}>
+        <ActivityIndicator size="large" color={colors.purple} />
+      </Screen>
+    );
+  }
+
+  if (!job) {
+    return (
+      <Screen style={{ padding: spacing.lg, justifyContent: 'center' }}>
+        <Text style={{ color: colors.text_primary, textAlign: 'center' }}>No active tracking sequence resolved.</Text>
+        <PrimaryButton title="Go Back" onPress={() => navigation.goBack()} style={{ marginTop: spacing.md }} />
+      </Screen>
+    );
+  }
+
   const activeIndex = STEPS.findIndex((s) => s.key === job.status);
 
   return (
-    <Screen edges={['top']}>
+    <Screen edges={["top"]}>
       <View style={styles.headerRow}>
         <Pressable onPress={() => navigation.goBack()} hitSlop={10} style={styles.backBtn}>
           <Ionicons name="chevron-back" size={24} color={colors.text_primary} />
         </Pressable>
-        <Text style={styles.headerTitle}>Track Job · #{job.id}</Text>
+        <Text style={styles.headerTitle}>Track Job · #{job.id.substring(0, 6).toUpperCase()}</Text>
         <View style={styles.backBtn} />
       </View>
 
-      <MapMock />
+      <MapMock engineerName={engineer?.name?.split(' ')[0]} eta={engineer?.eta} />
 
       <View style={styles.sheet}>
         <View style={styles.handle} />
@@ -85,18 +163,8 @@ export default function JobTrackingScreen({ navigation }) {
             return (
               <React.Fragment key={s.key}>
                 <View style={styles.step}>
-                  <View
-                    style={[
-                      styles.stepDot,
-                      done && styles.stepDotDone,
-                      current && styles.stepDotCurrent,
-                    ]}
-                  >
-                    <Ionicons
-                      name={s.icon}
-                      size={13}
-                      color={done ? '#fff' : colors.text_muted}
-                    />
+                  <View style={[styles.stepDot, done && styles.stepDotDone, current && styles.stepDotCurrent]}>
+                    <Ionicons name={s.icon} size={13} color={done ? '#fff' : colors.text_muted} />
                   </View>
                   <Text style={[styles.stepLabel, current && { color: colors.purple_light, fontWeight: '800' }]}>
                     {s.label}
@@ -110,28 +178,39 @@ export default function JobTrackingScreen({ navigation }) {
           })}
         </View>
 
-        <EngineerCard
-          engineer={engineer}
-          large
-          onPress={() => navigation.navigate('EngineerProfile')}
-        />
+        {engineer ? (
+          <EngineerCard
+            engineer={{
+              name: engineer.name,
+              trade: engineer.trade,
+              rating: engineer.rating || 5.0,
+              totalJobs: engineer.total_jobs || 12,
+              verified: true,
+            }}
+            large
+            onPress={() => {}}
+          />
+        ) : (
+          <View style={styles.waitingBox}>
+            <ActivityIndicator size="small" color={colors.purple_light} />
+            <Text style={styles.waitingTxt}>Waiting for engineer to head out...</Text>
+          </View>
+        )}
 
         <View style={styles.actionRow}>
-          <View style={{ flex: 1 }}>
-            <PrimaryButton title="Call" variant="outline" icon="call" />
-          </View>
-          <View style={{ flex: 1 }}>
-            <PrimaryButton title="Chat" variant="solid" icon="chatbubble-ellipses" />
-          </View>
+          <View style={{ flex: 1 }}><PrimaryButton title="Call" variant="outline" icon="call" /></View>
+          <View style={{ flex: 1 }}><PrimaryButton title="Chat" variant="solid" icon="chatbubble-ellipses" /></View>
         </View>
 
-        <PrimaryButton
-          title="Proceed to Payment"
-          variant="success"
-          icon="card"
-          style={{ marginTop: spacing.sm }}
-          onPress={() => navigation.navigate('Payment')}
-        />
+        {job.status === 'completed' && (
+          <PrimaryButton
+            title="Proceed to Payment"
+            variant="success"
+            icon="card"
+            style={{ marginTop: spacing.sm }}
+            onPress={() => navigation.navigate('Payment', { jobId: job.id })}
+          />
+        )}
       </View>
     </Screen>
   );

@@ -1,12 +1,12 @@
-import React, { useRef, useState } from 'react';
-import { View, Text, StyleSheet, Pressable, Animated, TextInput } from 'react-native';
+import React, { useRef, useState, useEffect } from 'react';
+import { View, Text, StyleSheet, Pressable, Animated, TextInput, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Screen from '../../components/Screen';
 import ScreenHeader from '../../components/ScreenHeader';
 import Avatar from '../../components/Avatar';
 import PrimaryButton from '../../components/PrimaryButton';
 import { colors, spacing, radius } from '../../theme';
-import { engineer } from '../../mock/data';
+import { supabase } from '../../supabaseClient';
 
 const TAGS = ['Professional', 'On Time', 'Clean Work', 'Fair Price', 'Friendly', 'Skilled'];
 
@@ -33,11 +33,37 @@ function Star({ index, rating, onPress }) {
   );
 }
 
-export default function RatingScreen({ navigation }) {
+export default function RatingScreen({ navigation, route }) {
+  const engineerId = route.params?.engineerId;
+  const [engineer, setEngineer] = useState(null);
   const [rating, setRating] = useState(5);
   const [tags, setTags] = useState(['Professional', 'On Time']);
   const [toast, setToast] = useState(false);
+  const [loading, setLoading] = useState(true);
   const toastA = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (engineerId) {
+      fetchEngineerContext();
+    } else {
+      setLoading(false);
+    }
+  }, [engineerId]);
+
+  const fetchEngineerContext = async () => {
+    try {
+      const { data } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', engineerId)
+        .single();
+      if (data) setEngineer(data);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const toggleTag = (t) =>
     setTags((p) => (p.includes(t) ? p.filter((x) => x !== t) : [...p, t]));
@@ -53,11 +79,17 @@ export default function RatingScreen({ navigation }) {
   return (
     <Screen>
       <ScreenHeader title="Rate Service" onBack={() => navigation.goBack()} />
+      {loading ? (
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+          <ActivityIndicator size="large" color={colors.purple} />
+        </View>
+      ) : (
+        <>
       <View style={styles.wrap}>
         <View style={styles.head}>
-          <Avatar name={engineer.name} size={80} />
-          <Text style={styles.name}>{engineer.name}</Text>
-          <Text style={styles.trade}>{engineer.trade}</Text>
+          <Avatar name={engineer?.name || 'Technician'} size={80} />
+          <Text style={styles.name}>{engineer?.name || 'Verified Specialist'}</Text>
+          <Text style={styles.trade}>{engineer?.trade || 'Handyman Service'}</Text>
         </View>
 
         <Text style={styles.q}>How was your experience?</Text>
@@ -104,6 +136,8 @@ export default function RatingScreen({ navigation }) {
           <Ionicons name="checkmark-circle" size={20} color="#fff" />
           <Text style={styles.toastTxt}>Review submitted. Thank you!</Text>
         </Animated.View>
+      )}
+        </>
       )}
     </Screen>
   );

@@ -1,12 +1,13 @@
-import React, { useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable, Animated } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { View, Text, StyleSheet, ScrollView, Pressable, Animated, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Screen from '../../components/Screen';
 import TradeIcon from '../../components/TradeIcon';
 import JobCard from '../../components/JobCard';
 import StatusChip from '../../components/StatusChip';
 import { colors, spacing, radius, font } from '../../theme';
-import { trades, recentJobs, engineer, job, customer } from '../../mock/data';
+import { trades, recentJobs } from '../../mock/data';
+import { supabase } from '../../supabaseClient';
 
 function PulsingDot() {
   const a = useRef(new Animated.Value(0)).current;
@@ -29,6 +30,84 @@ function PulsingDot() {
 }
 
 export default function HomeScreen({ navigation }) {
+  const [profile, setProfile] = useState(null);
+  const [activeJob, setActiveJob] = useState(null);
+  const [engineerName, setEngineerName] = useState('');
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    loadHomeData();
+
+    // Listen for changes to jobs so the banner reflects acceptances instantly
+    const homeChannel = supabase
+      .channel('customer-home-channel')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'jobs' },
+        () => {
+          loadHomeData();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(homeChannel);
+    };
+  }, []);
+
+  const loadHomeData = async () => {
+    try {
+      setLoading(true);
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+
+      // 1. Fetch authenticated customer name
+      const { data: profData } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', user.id)
+        .single();
+      if (profData) setProfile(profData);
+
+      // 2. Query for any unresolved job profiles
+      const { data: jobData } = await supabase
+        .from('jobs')
+        .select('*')
+        .eq('customer_id', user.id)
+        .not('status', 'in', '("completed","cancelled")')
+        .order('created_at', { ascending: false })
+        .maybeSingle();
+
+      if (jobData) {
+        setActiveJob(jobData);
+        if (jobData.engineer_id) {
+          const { data: engData } = await supabase
+            .from('profiles')
+            .select('name')
+            .eq('id', jobData.engineer_id)
+            .single();
+          if (engData) setEngineerName(engData.name);
+        } else {
+          setEngineerName('Searching for engineers...');
+        }
+      } else {
+        setActiveJob(null);
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <Screen style={{ justifyContent: 'center', alignItems: 'center' }}>
+        <ActivityIndicator size="large" color={colors.purple} />
+      </Screen>
+    );
+  }
+
   return (
     <Screen>
       <ScrollView
@@ -37,7 +116,7 @@ export default function HomeScreen({ navigation }) {
       >
         <View style={styles.topRow}>
           <View>
-            <Text style={styles.greeting}>Good morning, {customer.name} 👋</Text>
+            <Text style={styles.greeting}>Good morning, {profile?.name || 'Client'} 👋</Text>
             <Text style={styles.subGreeting}>What needs fixing today?</Text>
           </View>
           <View style={styles.bell}>
@@ -45,26 +124,28 @@ export default function HomeScreen({ navigation }) {
           </View>
         </View>
 
-        {/* Active Job Banner */}
-        <Pressable
-          onPress={() => navigation.navigate('JobTracking')}
-          style={({ pressed }) => [styles.activeBanner, pressed && { opacity: 0.9 }]}
-        >
-          <View style={styles.activeLeftBorder} />
-          <View style={{ flex: 1 }}>
-            <View style={styles.activeHead}>
-              <PulsingDot />
-              <Text style={styles.activeLabel}>ACTIVE JOB</Text>
-              <StatusChip status={job.status} size="sm" />
+        {/* Dynamic Active Job Banner */}
+        {activeJob && (
+          <Pressable
+            onPress={() => navigation.navigate('JobTracking', { jobId: activeJob.id })}
+            style={({ pressed }) => [styles.activeBanner, pressed && { opacity: 0.9 }]}
+          >
+            <View style={styles.activeLeftBorder} />
+            <View style={{ flex: 1 }}>
+              <View style={styles.activeHead}>
+                <PulsingDot />
+                <Text style={styles.activeLabel}>ACTIVE JOB</Text>
+                <StatusChip status={activeJob.status} size="sm" />
+              </View>
+              <Text style={styles.activeTitle}>{activeJob.title}</Text>
+              <Text style={styles.activeEng}>{engineerName} · {activeJob.trade}</Text>
+              <View style={styles.trackRow}>
+                <Text style={styles.trackTxt}>Track Job</Text>
+                <Ionicons name="arrow-forward" size={15} color={colors.purple_light} />
+              </View>
             </View>
-            <Text style={styles.activeTitle}>{job.title}</Text>
-            <Text style={styles.activeEng}>{engineer.name} · {engineer.trade}</Text>
-            <View style={styles.trackRow}>
-              <Text style={styles.trackTxt}>Track Job</Text>
-              <Ionicons name="arrow-forward" size={15} color={colors.purple_light} />
-            </View>
-          </View>
-        </Pressable>
+          </Pressable>
+        )}
 
         <Text style={styles.section}>Book a service</Text>
         <View style={styles.grid}>
