@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TextInput, ScrollView, Pressable, KeyboardAvoidingView, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { Controller, useForm } from 'react-hook-form';
 import Screen from '../../components/Screen';
 import ScreenHeader from '../../components/ScreenHeader';
 import PrimaryButton from '../../components/PrimaryButton';
 import { colors, spacing, radius } from '../../theme';
+import { supabase } from '../../supabaseClient';
 
 const TRADES = ['Plumber', 'Electrician', 'AC & Cooling', 'Carpenter', 'Painter', 'General'];
 const CITIES = ['Islamabad', 'Rawalpindi', 'Lahore', 'Karachi'];
@@ -24,21 +26,70 @@ function Field({ label, icon, children }) {
 export default function SignupScreen({ navigation, route }) {
   const role = route?.params?.role || 'customer';
   const accent = role === 'engineer' ? colors.success : colors.purple;
-  const target = role === 'engineer' ? 'EngineerApp' : 'CustomerApp';
 
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [password, setPassword] = useState('');
-  const [trade, setTrade] = useState('Plumber');
   const [agree, setAgree] = useState(true);
+  const [docs, setDocs] = useState({ front: false, back: false, selfie: false });
+  const {
+    control,
+    handleSubmit,
+    setValue,
+    watch,
+    formState: { errors, isSubmitting },
+  } = useForm({
+    defaultValues: {
+      email: '',
+      name: '',
+      phone: '',
+      password: '',
+      trade: 'Plumber',
+      cnic: '',
+      city: 'Islamabad',
+      address: '',
+      experience: '',
+    },
+  });
 
   // engineer onboarding fields
-  const [cnic, setCnic] = useState('');
-  const [city, setCity] = useState('Islamabad');
-  const [address, setAddress] = useState('');
-  const [experience, setExperience] = useState('');
-  const [docs, setDocs] = useState({ front: false, back: false, selfie: false });
   const uploadDoc = (k) => setDocs((d) => ({ ...d, [k]: true }));
+  const trade = watch('trade');
+  const city = watch('city');
+
+  const handleSignup = async ({ email, password, name, trade: selectedTrade }) => {
+    const { data: authData, error: authError } = await supabase.auth.signUp({
+      email,
+      password,
+    });
+
+    if (authError) {
+      alert(authError.message);
+      return;
+    }
+
+    if (authData?.user) {
+      const { error: profileError } = await supabase
+        .from('profiles')
+        .insert([
+          {
+            id: authData.user.id,
+            name: fullName,
+            role: userRole,
+            trade: userTrade,
+            is_online: userRole === 'engineer' ? true : false,
+          },
+        ]);
+
+      if (profileError) {
+        alert(profileError.message);
+        return;
+      }
+
+      if (userRole === 'customer') {
+        navigation.replace('CustomerApp');
+      } else {
+        navigation.replace('EngineerApp');
+      }
+    }
+  };
 
   return (
     <Screen>
@@ -61,39 +112,87 @@ export default function SignupScreen({ navigation, route }) {
               : 'Book trusted home services in minutes.'}
           </Text>
 
+          <Text style={styles.label}>Email</Text>
+          <Controller
+            control={control}
+            name="email"
+            rules={{ required: 'Email required' }}
+            render={({ field: { onChange, onBlur, value } }) => (
+              <View style={[styles.inputWrap, errors.email && styles.inputWrapError]}>
+                <Ionicons name="mail-outline" size={18} color={colors.text_muted} />
+                <TextInput
+                  style={styles.input}
+                  placeholder="e.g. ahmed@email.com"
+                  placeholderTextColor={colors.text_muted}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  value={value}
+                  onBlur={onBlur}
+                  onChangeText={onChange}
+                />
+              </View>
+            )}
+          />
+          {errors.email ? <Text style={styles.errorText}>{errors.email.message}</Text> : null}
+
           <Field label="Full name" icon="person-outline">
-            <TextInput
-              style={styles.input}
-              placeholder="e.g. Ahmed Raza"
-              placeholderTextColor={colors.text_muted}
-              value={name}
-              onChangeText={setName}
+            <Controller
+              control={control}
+              name="name"
+              rules={{ required: 'Name required' }}
+              render={({ field: { onChange, onBlur, value } }) => (
+                <TextInput
+                  style={styles.input}
+                  placeholder="e.g. Ahmed Raza"
+                  placeholderTextColor={colors.text_muted}
+                  value={value}
+                  onBlur={onBlur}
+                  onChangeText={onChange}
+                />
+              )}
             />
           </Field>
+          {errors.name ? <Text style={styles.errorText}>{errors.name.message}</Text> : null}
 
           <Text style={styles.label}>Phone number</Text>
-          <View style={styles.inputWrap}>
-            <Text style={styles.cc}>+92</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="300 1234567"
-              placeholderTextColor={colors.text_muted}
-              keyboardType="phone-pad"
-              value={phone}
-              onChangeText={setPhone}
-            />
-          </View>
+          <Controller
+            control={control}
+            name="phone"
+            render={({ field: { onChange, onBlur, value } }) => (
+              <View style={styles.inputWrap}>
+                <Text style={styles.cc}>+92</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="300 1234567"
+                  placeholderTextColor={colors.text_muted}
+                  keyboardType="phone-pad"
+                  value={value}
+                  onBlur={onBlur}
+                  onChangeText={onChange}
+                />
+              </View>
+            )}
+          />
 
           <Field label="Password" icon="lock-closed-outline">
-            <TextInput
-              style={styles.input}
-              placeholder="Create a password"
-              placeholderTextColor={colors.text_muted}
-              secureTextEntry
-              value={password}
-              onChangeText={setPassword}
+            <Controller
+              control={control}
+              name="password"
+              rules={{ required: 'Password required' }}
+              render={({ field: { onChange, onBlur, value } }) => (
+                <TextInput
+                  style={styles.input}
+                  placeholder="Create a password"
+                  placeholderTextColor={colors.text_muted}
+                  secureTextEntry
+                  value={value}
+                  onBlur={onBlur}
+                  onChangeText={onChange}
+                />
+              )}
             />
           </Field>
+          {errors.password ? <Text style={styles.errorText}>{errors.password.message}</Text> : null}
 
           {role === 'engineer' && (
             <>
@@ -103,17 +202,26 @@ export default function SignupScreen({ navigation, route }) {
               </View>
 
               <Text style={styles.label}>CNIC number</Text>
-              <View style={styles.inputWrap}>
-                <Ionicons name="card-outline" size={18} color={colors.text_muted} />
-                <TextInput
-                  style={styles.input}
-                  placeholder="35202-1234567-8"
-                  placeholderTextColor={colors.text_muted}
-                  keyboardType="numbers-and-punctuation"
-                  value={cnic}
-                  onChangeText={setCnic}
-                />
-              </View>
+              <Controller
+                control={control}
+                name="cnic"
+                rules={role === 'engineer' ? { required: 'CNIC required' } : undefined}
+                render={({ field: { onChange, onBlur, value } }) => (
+                  <View style={[styles.inputWrap, errors.cnic && styles.inputWrapError]}>
+                    <Ionicons name="card-outline" size={18} color={colors.text_muted} />
+                    <TextInput
+                      style={styles.input}
+                      placeholder="35202-1234567-8"
+                      placeholderTextColor={colors.text_muted}
+                      keyboardType="numbers-and-punctuation"
+                      value={value}
+                      onBlur={onBlur}
+                      onChangeText={onChange}
+                    />
+                  </View>
+                )}
+              />
+              {errors.cnic ? <Text style={styles.errorText}>{errors.cnic.message}</Text> : null}
 
               <Text style={styles.label}>Your trade</Text>
               <View style={styles.trades}>
@@ -122,7 +230,7 @@ export default function SignupScreen({ navigation, route }) {
                   return (
                     <Pressable
                       key={t}
-                      onPress={() => setTrade(t)}
+                      onPress={() => setValue('trade', t)}
                       style={[styles.tradeChip, on && { backgroundColor: accent, borderColor: accent }]}
                     >
                       <Text style={[styles.tradeTxt, on && { color: '#fff' }]}>{t}</Text>
@@ -132,17 +240,26 @@ export default function SignupScreen({ navigation, route }) {
               </View>
 
               <Text style={styles.label}>Years of experience</Text>
-              <View style={styles.inputWrap}>
-                <Ionicons name="briefcase-outline" size={18} color={colors.text_muted} />
-                <TextInput
-                  style={styles.input}
-                  placeholder="e.g. 6"
-                  placeholderTextColor={colors.text_muted}
-                  keyboardType="number-pad"
-                  value={experience}
-                  onChangeText={setExperience}
-                />
-              </View>
+              <Controller
+                control={control}
+                name="experience"
+                rules={role === 'engineer' ? { required: 'Experience required' } : undefined}
+                render={({ field: { onChange, onBlur, value } }) => (
+                  <View style={[styles.inputWrap, errors.experience && styles.inputWrapError]}>
+                    <Ionicons name="briefcase-outline" size={18} color={colors.text_muted} />
+                    <TextInput
+                      style={styles.input}
+                      placeholder="e.g. 6"
+                      placeholderTextColor={colors.text_muted}
+                      keyboardType="number-pad"
+                      value={value}
+                      onBlur={onBlur}
+                      onChangeText={onChange}
+                    />
+                  </View>
+                )}
+              />
+              {errors.experience ? <Text style={styles.errorText}>{errors.experience.message}</Text> : null}
 
               <Text style={styles.label}>City</Text>
               <View style={styles.trades}>
@@ -151,7 +268,7 @@ export default function SignupScreen({ navigation, route }) {
                   return (
                     <Pressable
                       key={c}
-                      onPress={() => setCity(c)}
+                      onPress={() => setValue('city', c)}
                       style={[styles.tradeChip, on && { backgroundColor: accent, borderColor: accent }]}
                     >
                       <Text style={[styles.tradeTxt, on && { color: '#fff' }]}>{c}</Text>
@@ -161,17 +278,26 @@ export default function SignupScreen({ navigation, route }) {
               </View>
 
               <Text style={styles.label}>Address / service area</Text>
-              <View style={[styles.inputWrap, styles.inputWrapMultiline]}>
-                <Ionicons name="location-outline" size={18} color={colors.text_muted} />
-                <TextInput
-                  style={[styles.input, { height: 64, textAlignVertical: 'top' }]}
-                  placeholder="House / street / sector, e.g. House 14, St 5, G-10/2"
-                  placeholderTextColor={colors.text_muted}
-                  multiline
-                  value={address}
-                  onChangeText={setAddress}
-                />
-              </View>
+              <Controller
+                control={control}
+                name="address"
+                rules={role === 'engineer' ? { required: 'Address required' } : undefined}
+                render={({ field: { onChange, onBlur, value } }) => (
+                  <View style={[styles.inputWrap, styles.inputWrapMultiline, errors.address && styles.inputWrapError]}>
+                    <Ionicons name="location-outline" size={18} color={colors.text_muted} />
+                    <TextInput
+                      style={[styles.input, { height: 64, textAlignVertical: 'top' }]}
+                      placeholder="House / street / sector, e.g. House 14, St 5, G-10/2"
+                      placeholderTextColor={colors.text_muted}
+                      multiline
+                      value={value}
+                      onBlur={onBlur}
+                      onChangeText={onChange}
+                    />
+                  </View>
+                )}
+              />
+              {errors.address ? <Text style={styles.errorText}>{errors.address.message}</Text> : null}
 
               <Text style={styles.label}>Upload documents</Text>
               <View style={styles.docRow}>
@@ -218,9 +344,8 @@ export default function SignupScreen({ navigation, route }) {
             icon="checkmark-circle"
             disabled={!agree}
             style={{ marginTop: spacing.lg }}
-            onPress={() =>
-              navigation.reset({ index: 0, routes: [{ name: target }] })
-            }
+            onPress={handleSubmit(handleSignup)}
+            disabled={!agree || isSubmitting}
           />
 
           <View style={styles.footer}>
@@ -245,9 +370,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md, height: 52,
     borderWidth: 1, borderColor: colors.border,
   },
+  inputWrapError: { borderColor: colors.error || '#ff5a5f' },
   inputWrapMultiline: { height: undefined, alignItems: 'flex-start', paddingVertical: spacing.sm },
   cc: { color: colors.text_secondary, fontSize: 15, fontWeight: '700' },
   input: { flex: 1, color: colors.text_primary, fontSize: 15 },
+  errorText: { color: colors.error || '#ff5a5f', fontSize: 12, marginTop: 6 },
   sectionDivider: {
     marginTop: spacing.xl, marginBottom: spacing.xs,
     borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.lg,
