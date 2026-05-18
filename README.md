@@ -1,53 +1,70 @@
 # Engineer Connect
 
-A visual prototype of a two-sided **home-services marketplace** for urban Pakistan — connecting customers who need home repairs with verified engineers (plumbers, electricians, AC technicians, carpenters, painters, and general handymen).
+Engineer Connect is a two-sided home-services prototype for urban Pakistan. It connects customers who need repairs with verified engineers for plumbing, electrical, AC, carpentry, painting, and general maintenance work.
 
-Built with **React Native (Expo)** for a hackathon demo. Every screen uses hardcoded mock data — no backend, no real APIs — so the full product flow can be tapped through like a real app.
+The app now uses **Supabase** for authentication, profile storage, jobs, reviews, and realtime job updates. The AI triage flow is backed by a Supabase Edge Function that calls Gemini and turns customer messages into a structured job brief.
 
 ---
 
-## Demo flow
+## What it does
 
-```
-Role Selector
-   ├─ "I need a service"  → Login / Signup → Customer App
-   └─ "I'm an engineer"   → Login / Signup → Engineer App
-```
+### Customer flow
+1. Role selection, login, and signup
+2. Customer profile creation in `profiles`
+3. Service selection from the home dashboard
+4. AI triage chat via the `gemini-triage` edge function
+5. Job creation in `jobs`
+6. Job tracking, payment, and review submission
 
-### Customer app
-1. **Home** — greeting, active-job banner with live status, 6-trade grid, recent jobs
-2. **AI Triage Chat** — AI asks diagnostic questions; messages stream in one by one, then a job brief slides up
-3. **Job Tracking** — live map with engineer pin (pulsing), status stepper, ETA, call/chat
-4. **Engineer Profile** — bottom-sheet with rating, stats, bio, reviews
-5. **Payment** — price breakdown, JazzCash / Easypaisa selection
-6. **Rating** — animated star rating, quick-tag chips, review submission
+### Engineer flow
+1. Engineer signup with trade, CNIC, city, address, and experience
+2. Dashboard with online/offline availability
+3. Realtime job alert for matching pending jobs
+4. Job acceptance through the `accept_job` RPC
+5. Active job progress and completion
 
-### Engineer app
-1. **Dashboard** — online/offline availability toggle (glowing pulse), earnings, rating, active job
-2. **Incoming Job Alert** — full-screen takeover with a live 45-second countdown ring
-3. **Active Job** — customer info, status flow (Arrived → Started → Complete), completion-photo upload
-4. **Earnings** — Today / Week / Month tabs, animated totals, SVG bar chart, transactions, withdraw
-
-### Auth & onboarding
-- Login and Signup screens, role-aware (purple for customers, green for engineers)
-- Engineer onboarding captures CNIC, trade, experience, city, address, and document uploads (visual)
+### Diagnostics
+- Structured Expo logs are included across auth, triage, job posting, dashboards, and navigation
+- Global error handlers are installed to make app failures easier to trace in the Metro console
 
 ---
 
 ## Tech stack
 
-- **Expo SDK 54** / React Native 0.81 / React 19
-- **React Navigation** — native stack + bottom tabs
-- **react-native-svg** — earnings bar chart
-- **react-native-countdown-circle-timer** — job-alert timer
-- **@expo/vector-icons** — iconography
-- Custom dark design system (`src/theme`) and reusable components
+- Expo SDK 54
+- React Native 0.81
+- React 19
+- React Navigation
+- Supabase JS v2
+- react-hook-form
+- react-native-countdown-circle-timer
+- react-native-svg
+- @expo/vector-icons
 
 ---
 
-## Getting started
+## Setup
 
-**Prerequisites:** Node.js 18+, the **Expo Go** app on your phone (iOS/Android).
+### Prerequisites
+- Node.js 18+
+- Expo Go on a phone, or the Expo web/dev client
+- A Supabase project with the expected tables and RPCs
+
+### Environment variables
+Create a `.env` file in the project root with:
+
+```bash
+EXPO_PUBLIC_SUPABASE_URL=your_supabase_url
+EXPO_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
+```
+
+If you use the triage flow, also configure the edge-function secret in Supabase:
+
+```bash
+GEMINI_API_KEY=your_gemini_api_key
+```
+
+### Install and run
 
 ```bash
 git clone https://github.com/shahzaibs-web/engineer-connect-prototype.git
@@ -56,36 +73,38 @@ npm install
 npx expo start
 ```
 
-Scan the QR code with the **Camera app** (iPhone) or the **Expo Go app** (Android). Phone and computer must be on the same Wi-Fi.
+Use `npx expo start --tunnel` if you need to open the app from another network.
 
-To share with people on other networks:
+---
 
-```bash
-npx expo start --tunnel
-```
+## Supabase schema expectations
 
-> **macOS note:** if Metro crashes with `EMFILE: too many open files`, install Watchman (`brew install watchman`) or raise the limit with `ulimit -n 65536` before `npx expo start`.
+The app expects these core tables and fields:
+
+- `profiles`: `id`, `name`, `phone`, `role`, `trade`, `cnic`, `city`, `address`, `experience_years`, `is_online`, `rating`, `total_jobs`
+- `jobs`: `id`, `created_at`, `customer_id`, `engineer_id`, `title`, `trade`, `status`, `quoted_amount`, `address`, `triage_brief`, `completion_photo_url`
+- `reviews`: `job_id`, `engineer_id`, `customer_id`, `rating`, `tags`, `comment`
+
+The engineer accept flow also expects the `accept_job` RPC to exist.
 
 ---
 
 ## Project structure
 
-```
+```text
 src/
-├── theme/            Design tokens (colors, spacing, radius)
-├── mock/             All hardcoded demo data
-├── components/       Reusable UI (VerifiedBadge, StarRating, StatusChip,
-│                     TradeIcon, PrimaryButton, EngineerCard, …)
-├── navigation/       Root / Customer / Engineer navigators
-└── screens/
-    ├── auth/         Login, Signup
-    ├── customer/     Home, Triage, Tracking, Profile, Payment, Rating
-    └── engineer/     Dashboard, Job Alert, Active Job, Earnings, Profile
+├── components/       Reusable UI building blocks
+├── mock/             Small visual-only demo data that remains in a few places
+├── navigation/       Root, customer, and engineer navigators
+├── screens/          Auth, customer, and engineer screens
+├── supabaseClient.js Supabase client wrapper with safe fallback behavior
+└── utils/            Shared helpers like the Expo logger
 ```
 
 ---
 
 ## Notes
 
-- This is a **prototype** for demonstration. There is no authentication, persistence, or backend — all data is static mock data.
-- Designed to look and feel production-quality so the product vision is clear to judges and investors.
+- This repo started as a visual prototype and has been upgraded into a usable Supabase-backed demo.
+- The UI still uses mock data in a few non-critical places, but the core customer and engineer workflows now persist to Supabase.
+- The app is optimized for demoing the full service lifecycle end to end.
