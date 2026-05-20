@@ -39,6 +39,7 @@ function Star({ index, rating, onPress }) {
 export default function RatingScreen({ navigation, route }) {
   const jobId = route.params?.jobId;
   const engineerId = route.params?.engineerId;
+  const [job, setJob] = useState(null);
   const [engineer, setEngineer] = useState(null);
   const [rating, setRating] = useState(5);
   const [tags, setTags] = useState(['Professional', 'On Time']);
@@ -46,17 +47,59 @@ export default function RatingScreen({ navigation, route }) {
   const [toast, setToast] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [submissionError, setSubmissionError] = useState('');
   const toastA = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     if (engineerId) {
       logger.info('rating_mount', { jobId, engineerId });
       fetchEngineerContext();
+    } else if (jobId) {
+      logger.info('rating_mount_resolve_job', { jobId });
+      fetchJobContext();
     } else {
-      logger.warn('rating_missing_engineer_id', { jobId });
+      logger.warn('rating_missing_context', { jobId });
       setLoading(false);
     }
-  }, [engineerId]);
+  }, [engineerId, jobId]);
+
+  const fetchJobContext = async () => {
+    try {
+      logger.info('rating_job_fetch_start', { jobId });
+      const { data: jobData, error } = await supabase
+        .from('jobs')
+        .select('id, engineer_id, customer_id, title, trade')
+        .eq('id', jobId)
+        .single();
+
+      if (error) {
+        logger.error('rating_job_fetch_failed', { jobId, error });
+        return;
+      }
+
+      if (jobData) {
+        setJob(jobData);
+        logger.info('rating_job_fetch_success', { jobId: jobData.id, engineerId: jobData.engineer_id || null });
+
+        if (jobData.engineer_id) {
+          const { data } = await supabase
+            .from('profiles')
+            .select('*')
+            .eq('id', jobData.engineer_id)
+            .single();
+
+          if (data) {
+            setEngineer(data);
+            logger.info('rating_engineer_fetch_success', { engineerId: data.id, name: data.name });
+          }
+        }
+      }
+    } catch (err) {
+      logger.error('rating_job_context_exception', { jobId, error: err });
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const fetchEngineerContext = async () => {
     try {
@@ -83,29 +126,56 @@ export default function RatingScreen({ navigation, route }) {
   const submit = async () => {
     if (submitting) return;
 
+    const targetEngineerId = engineerId || engineer?.id || job?.engineer_id;
+    if (!jobId || !targetEngineerId) {
+      const message = 'Missing job or engineer data. Open the finished job again and try once more.';
+      setSubmissionError(message);
+      Alert.alert('Review', message);
+      return;
+    }
+
     try {
       setSubmitting(true);
-      logger.info('rating_submit_start', { jobId, engineerId, rating, tagsCount: tags.length });
-      const { data: { user } } = await supabase.auth.getUser();
+      setSubmissionError('');
+      logger.info('rating_submit_start', { jobId, engineerId: targetEngineerId, rating, tagsCount: tags.length });
+      const { data: { user }, error: userError } = await supabase.auth.getUser();
 
-      const payload = [
-        {
-          job_id: jobId,
-          engineer_id: engineerId,
-          customer_id: user?.id || null,
-          rating,
-          tags,
-          comment,
-        },
-      ];
+      if (userError || !user?.id) {
+        const message = 'Sign in again before submitting a review.';
+        setSubmissionError(message);
+        Alert.alert('Review', message);
+        return;
+      }
+
+      if (job?.customer_id && job.customer_id !== user.id) {
+        const message = 'You can only review jobs from your own account.';
+        setSubmissionError(message);
+        Alert.alert('Review', message);
+        return;
+      }
+
+      const payload = {
+        job_id: jobId,
+        engineer_id: targetEngineerId,
+        customer_id: user.id,
+        rating,
+        tags,
+        comment,
+      };
 
       logger.debug('rating_submit_payload', { payload });
 
-      const { error } = await supabase.from('reviews').insert(payload);
+      const { data: review, error } = await supabase.rpc('submit_review', {
+        p_job_id: payload.job_id,
+        p_engineer_id: payload.engineer_id,
+        p_rating: payload.rating,
+        p_tags: payload.tags,
+        p_comment: payload.comment,
+      });
 
       if (error) throw error;
 
-      logger.info('rating_submit_success', { jobId, engineerId });
+      logger.info('rating_submit_success', { jobId, engineerId: targetEngineerId, reviewId: review?.id || null });
 
       setToast(true);
       Animated.timing(toastA, { toValue: 1, duration: 300, useNativeDriver: true }).start();
@@ -113,6 +183,7 @@ export default function RatingScreen({ navigation, route }) {
         navigation.navigate('CustomerTabs', { screen: 'Home' });
       }, 1400);
     } catch (err) {
+      setSubmissionError(err?.message || 'Unable to submit review');
       logger.error('rating_submit_failed', { jobId, engineerId, error: err });
       Alert.alert('Error', err.message || 'Unable to submit review');
     } finally {
@@ -130,6 +201,13 @@ export default function RatingScreen({ navigation, route }) {
       ) : (
         <>
       <View style={styles.wrap}>
+        {submissionError ? (
+          <View style={styles.errorBox}>
+            <Ionicons name="warning" size={14} color={colors.danger} />
+            <Text style={styles.errorTxt}>{submissionError}</Text>
+          </View>
+        ) : null}
+
         <View style={styles.head}>
           <Avatar name={engineer?.name || 'Technician'} size={80} />
           <Text style={styles.name}>{engineer?.name || 'Verified Specialist'}</Text>
@@ -222,5 +300,17 @@ const styles = StyleSheet.create({
     backgroundColor: colors.success, paddingVertical: 14, paddingHorizontal: 18,
     borderRadius: radius.lg,
   },
+  errorBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: 'rgba(231, 76, 60, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(231, 76, 60, 0.3)',
+    borderRadius: radius.lg,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+  },
+  errorTxt: { flex: 1, color: colors.text_secondary, fontSize: 13, lineHeight: 18 },
   toastTxt: { color: '#fff', fontSize: 14, fontWeight: '700' },
 });

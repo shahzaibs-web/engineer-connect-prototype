@@ -8,6 +8,7 @@ import StarRating from './StarRating';
 
 export default function EngineerCard({ engineer, onPress, large = false }) {
   const avatarSize = large ? 64 : 52;
+  const reviewCount = engineer.reviewCount ?? engineer.reviewsCount ?? null;
   return (
     <Pressable
       onPress={onPress}
@@ -27,7 +28,7 @@ export default function EngineerCard({ engineer, onPress, large = false }) {
         </View>
         <Text style={styles.trade}>{engineer.trade}</Text>
         <View style={styles.metaRow}>
-          <StarRating rating={engineer.rating} size={13} reviewCount={engineer.totalJobs} />
+          <StarRating rating={engineer.rating} size={13} reviewCount={reviewCount} />
         </View>
       </View>
       <View style={styles.distChip}>

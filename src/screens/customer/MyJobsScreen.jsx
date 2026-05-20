@@ -14,14 +14,60 @@ export default function MyJobsScreen({ navigation }) {
 
   useEffect(() => {
     logger.info('my_jobs_mount');
-    loadJobs();
-  }, []);
 
-  const loadJobs = async () => {
+    let jobsChannel = null;
+    let disposed = false;
+    let isMounted = true;
+
+    const setup = async () => {
+      const { data: { user } } = await supabase.auth.getUser();
+
+      if (!user || !isMounted) {
+        setLoading(false);
+        return;
+      }
+
+      await loadJobs(user.id);
+
+      jobsChannel = supabase
+        .channel(`customer-jobs-${user.id}`)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'jobs', filter: `customer_id=eq.${user.id}` },
+          () => {
+            loadJobs(user.id);
+          }
+        )
+        .subscribe();
+
+      if (disposed && jobsChannel) {
+        supabase.removeChannel(jobsChannel);
+      }
+    };
+
+    setup();
+
+    const unsubscribeFocus = navigation.addListener('focus', () => {
+      loadJobs();
+    });
+
+    return () => {
+      disposed = true;
+      isMounted = false;
+      unsubscribeFocus();
+      if (jobsChannel) {
+        supabase.removeChannel(jobsChannel);
+      }
+    };
+  }, [navigation]);
+
+  const loadJobs = async (customerId) => {
     try {
       logger.info('my_jobs_load_start');
       const { data: { user } } = await supabase.auth.getUser();
-      if (!user) {
+      const targetUserId = customerId || user?.id;
+
+      if (!targetUserId) {
         logger.warn('my_jobs_no_user');
         return;
       }
@@ -29,7 +75,7 @@ export default function MyJobsScreen({ navigation }) {
       const { data } = await supabase
         .from('jobs')
         .select('*')
-        .eq('customer_id', user.id)
+        .eq('customer_id', targetUserId)
         .order('created_at', { ascending: false });
 
       setJobs(data || []);
@@ -70,7 +116,11 @@ export default function MyJobsScreen({ navigation }) {
           {completed.length > 0 ? (
             <View style={{ gap: spacing.sm }}>
               {completed.map((j) => (
-                <JobCard key={j.id} job={formatJob(j)} />
+                <JobCard
+                  key={j.id}
+                  job={formatJob(j)}
+                  onPress={() => navigation.navigate('JobTracking', { jobId: j.id })}
+                />
               ))}
             </View>
           ) : (

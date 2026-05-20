@@ -7,7 +7,6 @@ import PrimaryButton from '../../components/PrimaryButton';
 import StatusChip from '../../components/StatusChip';
 import { colors, spacing, radius, font } from '../../theme';
 import { supabase } from '../../supabaseClient';
-import { earnings } from '../../mock/data'; // Keep earnings mock for the visual chart layout speed
 import { createLogger } from '../../utils/logger';
 
 const logger = createLogger('Engineer/Dashboard');
@@ -83,13 +82,47 @@ function EarnTile({ label, amount }) {
 export default function DashboardScreen({ navigation }) {
   const [profile, setProfile] = useState(null);
   const [activeJob, setActiveJob] = useState(null);
+  const [earningsSummary, setEarningsSummary] = useState({ today: 0, week: 0, month: 0 });
+  const [reviewStats, setReviewStats] = useState({ count: 0, rating: 0 });
   const [online, setOnline] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     logger.info('dashboard_mount');
     loadEngineerData();
+
+    const unsubscribeFocus = navigation.addListener('focus', () => {
+      loadEngineerData({ silent: true });
+    });
+
+    return unsubscribeFocus;
   }, []);
+
+  useEffect(() => {
+    if (!profile?.id) return;
+
+    const engineerJobsChannel = supabase
+      .channel(`engineer-jobs-${profile.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'jobs', filter: `engineer_id=eq.${profile.id}` },
+        (payload) => {
+          logger.debug('engineer_job_update', {
+            jobId: payload?.new?.id || payload?.old?.id || null,
+            status: payload?.new?.status || payload?.old?.status || null,
+          });
+          loadEngineerData({ silent: true });
+        }
+      )
+      .subscribe();
+
+    logger.info('engineer_jobs_subscribed', { channel: `engineer-jobs-${profile.id}` });
+
+    return () => {
+      logger.info('engineer_jobs_unsubscribe', { channel: `engineer-jobs-${profile.id}` });
+      supabase.removeChannel(engineerJobsChannel);
+    };
+  }, [profile?.id]);
 
   // Listen for realtime jobs when the engineer toggles online status
   useEffect(() => {
@@ -124,9 +157,11 @@ export default function DashboardScreen({ navigation }) {
     };
   }, [online, profile]);
 
-  const loadEngineerData = async () => {
+  const loadEngineerData = async ({ silent = false } = {}) => {
     try {
-      setLoading(true);
+      if (!silent) {
+        setLoading(true);
+      }
       logger.info('dashboard_load_start');
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) {
@@ -147,6 +182,19 @@ export default function DashboardScreen({ navigation }) {
         logger.info('dashboard_profile_loaded', { userId: user.id, trade: profData.trade, online: profData.is_online });
       }
 
+      const { data: reviewRows } = await supabase
+        .from('reviews')
+        .select('rating')
+        .eq('engineer_id', user.id);
+
+      const reviewCount = reviewRows?.length || 0;
+      const reviewAverage = reviewCount
+        ? reviewRows.reduce((sum, item) => sum + Number(item.rating || 0), 0) / reviewCount
+        : 0;
+
+      setReviewStats({ count: reviewCount, rating: reviewAverage });
+      logger.info('dashboard_reviews_loaded', { reviewCount, reviewAverage: Number(reviewAverage.toFixed(2)) });
+
       // 2. Look for any active job currently processing
       const { data: jobData } = await supabase
         .from('jobs')
@@ -158,10 +206,41 @@ export default function DashboardScreen({ navigation }) {
 
       setActiveJob(jobData || null);
       logger.info('dashboard_active_job_loaded', { jobId: jobData?.id || null, active: Boolean(jobData) });
+
+      const { data: completedJobs } = await supabase
+        .from('jobs')
+        .select('created_at, quoted_amount')
+        .eq('engineer_id', user.id)
+        .eq('status', 'completed');
+
+      const now = new Date();
+      const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const startOfWeek = new Date(startOfToday);
+      startOfWeek.setDate(startOfToday.getDate() - startOfToday.getDay());
+      const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+
+      const totals = (completedJobs || []).reduce(
+        (acc, item) => {
+          const amount = Number(item.quoted_amount || 0);
+          const createdAt = new Date(item.created_at);
+
+          if (createdAt >= startOfToday) acc.today += amount;
+          if (createdAt >= startOfWeek) acc.week += amount;
+          if (createdAt >= startOfMonth) acc.month += amount;
+
+          return acc;
+        },
+        { today: 0, week: 0, month: 0 }
+      );
+
+      setEarningsSummary(totals);
+      logger.info('dashboard_earnings_loaded', totals);
     } catch (err) {
       logger.error('dashboard_load_failed', { error: err });
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   };
 
@@ -237,17 +316,17 @@ export default function DashboardScreen({ navigation }) {
 
         <Text style={styles.section}>Earnings</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.md }}>
-          <EarnTile label="Today" amount={earnings.today} />
-          <EarnTile label="This Week" amount={earnings.week} />
-          <EarnTile label="This Month" amount={earnings.month} />
+          <EarnTile label="Today" amount={earningsSummary.today} />
+          <EarnTile label="This Week" amount={earningsSummary.week} />
+          <EarnTile label="This Month" amount={earningsSummary.month} />
         </ScrollView>
 
         <View style={styles.ratingCard}>
           <View style={styles.ratingBorder} />
           <View style={{ flex: 1, padding: spacing.lg }}>
-            <Text style={styles.ratingNum}>{Number(profile?.rating || 5.0).toFixed(1)}</Text>
-            <StarRating rating={profile?.rating || 5.0} size={16} showNumber={false} />
-            <Text style={styles.ratingSub}>{profile?.total_jobs || 0} jobs completed</Text>
+            <Text style={styles.ratingNum}>{reviewStats.count ? reviewStats.rating.toFixed(1) : '0.0'}</Text>
+            <StarRating rating={reviewStats.rating} size={16} showNumber={false} />
+            <Text style={styles.ratingSub}>{reviewStats.count} reviews from customers</Text>
           </View>
           <View style={styles.trophy}>
             <MaterialCommunityIcons name="trophy" size={34} color={colors.gold} />

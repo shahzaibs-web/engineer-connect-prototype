@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, Alert } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import Screen from '../../components/Screen';
 import ScreenHeader from '../../components/ScreenHeader';
@@ -95,10 +95,12 @@ export default function PaymentScreen({ navigation, route }) {
       if (error) throw error;
 
       logger.info('payment_submit_success', { jobId: job.id, method });
+      Alert.alert('Payment successful', 'Now rate your engineer.');
 
       navigation.navigate('Rating', { jobId: job?.id, engineerId: engineer?.id });
     } catch (err) {
       logger.error('payment_submit_failed', { jobId: job?.id, error: err });
+      Alert.alert('Payment failed', err.message || 'Unable to process payment right now.');
     } finally {
       setProcessing(false);
     }
@@ -160,7 +162,7 @@ export default function PaymentScreen({ navigation, route }) {
           variant="success"
           icon="lock-closed"
           onPress={handlePayNow}
-          disabled={processing}
+          disabled={processing || !job}
         />
       </View>
     </Screen>

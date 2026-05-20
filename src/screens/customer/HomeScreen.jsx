@@ -43,6 +43,10 @@ export default function HomeScreen({ navigation }) {
     logger.info('home_mount');
     loadHomeData();
 
+    const unsubscribeFocus = navigation.addListener('focus', () => {
+      loadHomeData();
+    });
+
     // Listen for changes to jobs so the banner reflects acceptances instantly
     const homeChannel = supabase
       .channel('customer-home-channel')
@@ -60,9 +64,10 @@ export default function HomeScreen({ navigation }) {
 
     return () => {
       logger.info('jobs_realtime_unsubscribe', { channel: 'customer-home-channel' });
+      unsubscribeFocus();
       supabase.removeChannel(homeChannel);
     };
-  }, []);
+  }, [navigation]);
 
   const loadHomeData = async () => {
     try {
@@ -211,7 +216,7 @@ export default function HomeScreen({ navigation }) {
                   amount: j.quoted_amount,
                   date: j.created_at ? new Date(j.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : 'Today',
                 }}
-                onPress={j.status !== 'completed' && j.status !== 'cancelled' ? () => navigation.navigate('JobTracking', { jobId: j.id }) : undefined}
+                onPress={j.status !== 'cancelled' ? () => navigation.navigate('JobTracking', { jobId: j.id }) : undefined}
               />
             ))}
           </View>

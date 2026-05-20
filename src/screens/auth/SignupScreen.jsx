@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TextInput, ScrollView, Pressable, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, StyleSheet, TextInput, ScrollView, Pressable, KeyboardAvoidingView, Platform, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Controller, useForm } from 'react-hook-form';
+import * as DocumentPicker from 'expo-document-picker';
 import Screen from '../../components/Screen';
 import ScreenHeader from '../../components/ScreenHeader';
 import PrimaryButton from '../../components/PrimaryButton';
@@ -31,7 +32,7 @@ export default function SignupScreen({ navigation, route }) {
   const accent = role === 'engineer' ? colors.success : colors.purple;
 
   const [agree, setAgree] = useState(true);
-  const [docs, setDocs] = useState({ front: false, back: false, selfie: false });
+  const [docs, setDocs] = useState({ front: null, back: null, selfie: null });
   const {
     control,
     handleSubmit,
@@ -53,14 +54,38 @@ export default function SignupScreen({ navigation, route }) {
   });
 
   // engineer onboarding fields
-  const uploadDoc = (k) => setDocs((d) => ({ ...d, [k]: true }));
+  const uploadDoc = async (k) => {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['image/*', 'application/pdf'],
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+
+      if (result.canceled || !result.assets?.length) {
+        return;
+      }
+
+      const file = result.assets[0];
+      setDocs((d) => ({ ...d, [k]: file }));
+      logger.info('signup_doc_selected', { type: k, name: file.name, size: file.size || null });
+    } catch (err) {
+      logger.error('signup_doc_select_failed', { type: k, error: err });
+      Alert.alert('Document', 'Unable to select file.');
+    }
+  };
   const trade = watch('trade');
   const city = watch('city');
 
   const handleSignup = async ({ email, password, name, phone, trade: selectedTrade, cnic, city: selectedCity, address, experience }) => {
     if (!['customer', 'engineer'].includes(role)) {
       logger.warn('invalid_role_selected', { role });
-      alert('Invalid role selected.');
+      Alert.alert('Sign up', 'Invalid role selected.');
+      return;
+    }
+
+    if (role === 'engineer' && (!docs.front || !docs.back || !docs.selfie)) {
+      Alert.alert('Documents required', 'Upload CNIC front, CNIC back, and selfie.');
       return;
     }
 
@@ -78,7 +103,7 @@ export default function SignupScreen({ navigation, route }) {
 
     if (authError) {
       logger.error('auth_signup_failed', { email: maskEmail(email), error: authError });
-      alert(authError.message);
+      Alert.alert('Sign up failed', authError.message);
       return;
     }
 
@@ -109,7 +134,7 @@ export default function SignupScreen({ navigation, route }) {
 
         if (profileError) {
           logger.error('profile_insert_failed', { userId: authData.user.id, error: profileError });
-          alert(profileError.message);
+          Alert.alert('Profile failed', profileError.message);
           return;
         }
 
@@ -124,12 +149,12 @@ export default function SignupScreen({ navigation, route }) {
         }
       } catch (err) {
         logger.error('signup_exception', { email: maskEmail(email), error: err });
-        alert(err.message || 'Unable to create profile');
+        Alert.alert('Sign up failed', err.message || 'Unable to create profile');
       }
     } else {
       // If user object is not returned (email confirm flows), instruct the user
       logger.warn('signup_pending_confirmation', { email: maskEmail(email), role });
-      alert('Sign-up started. Please check your email to confirm your account before completing profile creation.');
+      Alert.alert('Check email', 'Sign-up started. Confirm email before profile completion.');
       navigation.navigate('Login', { role });
     }
   };
@@ -349,13 +374,16 @@ export default function SignupScreen({ navigation, route }) {
                   { k: 'back', label: 'CNIC Back', icon: 'card-outline' },
                   { k: 'selfie', label: 'Selfie', icon: 'camera-outline' },
                 ].map((d) => {
-                  const done = docs[d.k];
+                  const selectedFile = docs[d.k];
+                  const done = Boolean(selectedFile);
                   return (
                     <Pressable key={d.k} style={styles.docTile} onPress={() => uploadDoc(d.k)}>
                       {done ? (
                         <>
                           <Ionicons name="checkmark-circle" size={22} color={colors.success} />
-                          <Text style={[styles.docTxt, { color: colors.success }]}>Uploaded</Text>
+                          <Text style={[styles.docTxt, { color: colors.success }]} numberOfLines={1}>
+                            {selectedFile?.name || 'Uploaded'}
+                          </Text>
                         </>
                       ) : (
                         <>

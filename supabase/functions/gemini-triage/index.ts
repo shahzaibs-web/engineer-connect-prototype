@@ -1,11 +1,65 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 
-const GEMINI_API_KEY = Deno.env.get('GEMINI_API_KEY')
+const GOOGLE_AI_STUDIO_API_KEY = Deno.env.get('GOOGLE_AI_STUDIO_API_KEY') || Deno.env.get('GEMINI_API_KEY')
 const GEMINI_MODEL = Deno.env.get('GEMINI_MODEL') || 'gemini-2.5-flash'
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
+const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')
+const TRIAGE_RATE_LIMIT = 20
+const TRIAGE_RATE_WINDOW = '5 minutes'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+}
+
+function decodeJwtClaims(authHeader: string | null) {
+  if (!authHeader?.startsWith('Bearer ')) return null
+
+  const token = authHeader.slice('Bearer '.length)
+  const payload = token.split('.')[1]
+  if (!payload) return null
+
+  try {
+    const normalized = payload.replace(/-/g, '+').replace(/_/g, '/')
+    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=')
+    return JSON.parse(atob(padded))
+  } catch {
+    return null
+  }
+}
+
+async function checkRateLimit(request: Request, scope: string, metadata: Record<string, unknown>) {
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+    return { allowed: true, skipped: true }
+  }
+
+  const authHeader = request.headers.get('authorization')
+  const claims = decodeJwtClaims(authHeader)
+  const identifier = claims?.sub || request.headers.get('x-forwarded-for') || 'anonymous'
+
+  const response = await fetch(`${SUPABASE_URL}/rest/v1/rpc/consume_rate_limit`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'apikey': SUPABASE_ANON_KEY,
+      'Authorization': authHeader || `Bearer ${SUPABASE_ANON_KEY}`,
+    },
+    body: JSON.stringify({
+      p_scope: scope,
+      p_identifier: identifier,
+      p_limit: TRIAGE_RATE_LIMIT,
+      p_window: TRIAGE_RATE_WINDOW,
+      p_metadata: metadata,
+    }),
+  })
+
+  if (!response.ok) {
+    const body = await response.text().catch(() => '')
+    throw new Error(`Rate limit check failed (${response.status}): ${body}`)
+  }
+
+  const allowed = await response.json().catch(() => false)
+  return { allowed: Boolean(allowed), skipped: false }
 }
 
 serve(async (req) => {
@@ -14,8 +68,8 @@ serve(async (req) => {
   }
 
   try {
-    if (!GEMINI_API_KEY) {
-      return new Response(JSON.stringify({ error: 'GEMINI_API_KEY is not set for this Supabase function.' }), {
+    if (!GOOGLE_AI_STUDIO_API_KEY) {
+      return new Response(JSON.stringify({ error: 'GOOGLE_AI_STUDIO_API_KEY is not set for this Supabase function.' }), {
         status: 500,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       })
@@ -24,6 +78,21 @@ serve(async (req) => {
     const body = await req.json().catch(() => ({}))
     const messages = Array.isArray(body?.messages) ? body.messages : []
     const trade = body?.trade || 'home service'
+
+    if (messages.length > 24) {
+      return new Response(JSON.stringify({ error: 'Too many messages in one triage request.' }), {
+        status: 400,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
+    }
+
+    const rateLimit = await checkRateLimit(req, 'gemini-triage', { trade, messageCount: messages.length })
+    if (!rateLimit.allowed) {
+      return new Response(JSON.stringify({ error: 'Rate limit exceeded. Please try again in a few minutes.' }), {
+        status: 429,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
+    }
 
     if (!messages.length) {
       return new Response(JSON.stringify({ error: 'messages array is required.' }), {
@@ -66,9 +135,9 @@ serve(async (req) => {
       parts: [{ text: m.text }]
     }))
 
-    // Call the Gemini API using a current stable Flash model
+    // Call the Google AI Studio Gemini API using a current stable Flash model
     const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GOOGLE_AI_STUDIO_API_KEY}`,
       {
         method: 'POST',
         headers: {
@@ -90,7 +159,7 @@ serve(async (req) => {
     const geminiData = await response.json().catch(() => null)
 
     if (!response.ok) {
-      const message = geminiData?.error?.message || 'Gemini request failed.'
+      const message = geminiData?.error?.message || 'Google AI Studio request failed.'
       const hint = response.status === 404
         ? `Requested Gemini model not found: ${GEMINI_MODEL}`
         : undefined
@@ -102,7 +171,7 @@ serve(async (req) => {
 
     const rawText = geminiData?.candidates?.[0]?.content?.parts?.[0]?.text
     if (!rawText) {
-      return new Response(JSON.stringify({ error: 'Gemini returned no triage content.' }), {
+      return new Response(JSON.stringify({ error: 'Google AI Studio returned no triage content.' }), {
         status: 502,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       })
@@ -112,7 +181,7 @@ serve(async (req) => {
     try {
       parsedData = JSON.parse(rawText.trim())
     } catch (parseError) {
-      return new Response(JSON.stringify({ error: 'Gemini returned invalid JSON.', rawText }), {
+      return new Response(JSON.stringify({ error: 'Google AI Studio returned invalid JSON.', rawText }), {
         status: 502,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       })
@@ -124,7 +193,7 @@ serve(async (req) => {
 
   } catch (error) {
     return new Response(JSON.stringify({ error: error.message }), {
-      status: 400,
+    status: 500,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     })
   }
