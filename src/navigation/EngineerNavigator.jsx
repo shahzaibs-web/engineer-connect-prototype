@@ -8,6 +8,7 @@ import { createLogger } from '../utils/logger';
 import DashboardScreen from '../screens/engineer/DashboardScreen';
 import EarningsScreen from '../screens/engineer/EarningsScreen';
 import EngineerProfileScreen from '../screens/engineer/EngineerProfileScreen';
+import EngineerInfoScreen from '../screens/engineer/EngineerInfoScreen';
 import JobAlertScreen from '../screens/engineer/JobAlertScreen';
 import ActiveJobScreen from '../screens/engineer/ActiveJobScreen';
 
@@ -61,6 +62,7 @@ export default function EngineerNavigator() {
   return (
     <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg_primary } }}>
       <Stack.Screen name="EngineerTabs" component={EngineerTabs} />
+      <Stack.Screen name="EngineerInfo" component={EngineerInfoScreen} />
       <Stack.Screen
         name="JobAlert"
         component={JobAlertScreen}

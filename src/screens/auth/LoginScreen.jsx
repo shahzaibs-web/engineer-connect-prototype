@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TextInput, ScrollView, Pressable, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, StyleSheet, TextInput, ScrollView, Pressable, KeyboardAvoidingView, Platform, Alert, Linking } from 'react-native';
 import { MaterialCommunityIcons, Ionicons } from '@expo/vector-icons';
 import { Controller, useForm } from 'react-hook-form';
 import Screen from '../../components/Screen';
@@ -19,6 +19,7 @@ export default function LoginScreen({ navigation, route }) {
   const {
     control,
     handleSubmit,
+    getValues,
     formState: { errors, isSubmitting },
   } = useForm({
     defaultValues: { email: '', password: '' },
@@ -56,6 +57,57 @@ export default function LoginScreen({ navigation, route }) {
         logger.info('navigate_app', { target: 'EngineerApp' });
         navigation.replace('EngineerApp');
       }
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    const email = getValues('email').trim();
+
+    if (!email) {
+      Alert.alert('Reset password', 'Add email first.');
+      return;
+    }
+
+    logger.info('reset_password_attempt', { email: maskEmail(email), role });
+
+    const { error } = await supabase.auth.resetPasswordForEmail(email);
+
+    if (error) {
+      logger.error('reset_password_failed', { email: maskEmail(email), error });
+      Alert.alert('Reset password failed', error.message);
+      return;
+    }
+
+    logger.info('reset_password_sent', { email: maskEmail(email) });
+    Alert.alert('Check email', 'Reset link sent.');
+  };
+
+  const handleGoogleLogin = async () => {
+    logger.info('google_login_tapped', { role });
+
+    try {
+      const { data, error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: 'engineerconnect://auth/callback',
+        },
+      });
+
+      if (error) {
+        logger.error('google_login_failed', { role, error });
+        Alert.alert('Google sign-in failed', error.message);
+        return;
+      }
+
+      if (data?.url) {
+        logger.info('google_login_redirect', { role });
+        await Linking.openURL(data.url);
+      } else {
+        Alert.alert('Google sign-in', 'OAuth redirect URL missing.');
+      }
+    } catch (err) {
+      logger.error('google_login_exception', { role, error: err });
+      Alert.alert('Google sign-in failed', err.message || 'Unable to start Google sign-in.');
     }
   };
 
@@ -135,7 +187,7 @@ export default function LoginScreen({ navigation, route }) {
           />
           {errors.password ? <Text style={styles.errorText}>{errors.password.message}</Text> : null}
 
-          <Pressable style={styles.forgot}>
+          <Pressable style={styles.forgot} onPress={handleForgotPassword}>
             <Text style={[styles.forgotTxt, { color: accent }]}>Forgot password?</Text>
           </Pressable>
 
@@ -158,7 +210,7 @@ export default function LoginScreen({ navigation, route }) {
             title="Continue with Google"
             variant="outline"
             icon="logo-google"
-            onPress={handleSubmit(handleLogin)}
+            onPress={handleGoogleLogin}
           />
 
           <View style={styles.footer}>

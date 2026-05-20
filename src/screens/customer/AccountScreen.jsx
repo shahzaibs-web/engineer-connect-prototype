@@ -10,11 +10,11 @@ import { createLogger } from '../../utils/logger';
 const logger = createLogger('Customer/Account');
 
 const ROWS = [
-  { icon: 'location-outline', label: 'Saved Addresses' },
-  { icon: 'card-outline', label: 'Payment Methods' },
-  { icon: 'time-outline', label: 'Job History' },
-  { icon: 'help-circle-outline', label: 'Help & Support' },
-  { icon: 'shield-checkmark-outline', label: 'Privacy & Safety' },
+  { icon: 'location-outline', label: 'Saved Addresses', action: 'stub', enabled: false },
+  { icon: 'card-outline', label: 'Payment Methods', action: 'stub', enabled: false },
+  { icon: 'time-outline', label: 'Job History', action: 'jobs' },
+  { icon: 'help-circle-outline', label: 'Help & Support', action: 'stub', enabled: false },
+  { icon: 'shield-checkmark-outline', label: 'Privacy & Safety', action: 'stub', enabled: false },
 ];
 
 export default function AccountScreen({ navigation }) {
@@ -52,6 +52,15 @@ export default function AccountScreen({ navigation }) {
     }
   };
 
+  const handleRowPress = (row) => {
+    if (row.action === 'jobs') {
+      navigation.navigate('My Jobs');
+      return;
+    }
+
+    logger.info('account_row_disabled', { row: row.label });
+  };
+
   return (
     <Screen>
       {loading ? (
@@ -73,10 +82,19 @@ export default function AccountScreen({ navigation }) {
 
           <View style={styles.list}>
             {ROWS.map((r, i) => (
-              <Pressable key={r.label} style={[styles.row, i < ROWS.length - 1 && styles.rowBorder]}>
+              <Pressable
+                key={r.label}
+                style={[styles.row, i < ROWS.length - 1 && styles.rowBorder, r.enabled === false && styles.rowDisabled]}
+                onPress={() => handleRowPress(r)}
+                disabled={r.enabled === false}
+              >
                 <Ionicons name={r.icon} size={20} color={colors.purple_light} />
                 <Text style={styles.rowLabel}>{r.label}</Text>
-                <Ionicons name="chevron-forward" size={18} color={colors.text_muted} />
+                {r.enabled === false ? (
+                  <Text style={styles.rowSoon}>Soon</Text>
+                ) : (
+                  <Ionicons name="chevron-forward" size={18} color={colors.text_muted} />
+                )}
               </Pressable>
             ))}
           </View>
@@ -108,8 +126,10 @@ const styles = StyleSheet.create({
   phone: { color: colors.text_secondary, fontSize: 13, marginTop: 3 },
   list: { backgroundColor: colors.bg_card, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md },
+  rowDisabled: { opacity: 0.65 },
   rowBorder: { borderBottomWidth: 1, borderBottomColor: colors.border },
   rowLabel: { flex: 1, color: colors.text_primary, fontSize: 15, fontWeight: '600' },
+  rowSoon: { color: colors.text_muted, fontSize: 12, fontWeight: '700' },
   logout: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
     marginTop: spacing.xl, padding: spacing.md,

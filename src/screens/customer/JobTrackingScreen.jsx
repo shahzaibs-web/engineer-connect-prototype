@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, Pressable, Animated, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, Pressable, Animated, ActivityIndicator, Alert, Linking } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import Screen from '../../components/Screen';
 import EngineerCard from '../../components/EngineerCard';
@@ -17,31 +17,44 @@ const STEPS = [
   { key: 'completed', label: 'Done', icon: 'flag' },
 ];
 
-function MapMock({ engineerName, eta }) {
+function MapMock({ engineerName, eta, status }) {
   const ring = useRef(new Animated.Value(0)).current;
+  const travel = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     Animated.loop(
       Animated.timing(ring, { toValue: 1, duration: 1800, useNativeDriver: true })
     ).start();
+    Animated.loop(
+      Animated.sequence([
+        Animated.timing(travel, { toValue: 1, duration: 2200, useNativeDriver: true }),
+        Animated.timing(travel, { toValue: 0, duration: 2200, useNativeDriver: true }),
+      ])
+    ).start();
   }, []);
   const scale = ring.interpolate({ inputRange: [0, 1], outputRange: [0.5, 2.6] });
   const opacity = ring.interpolate({ inputRange: [0, 1], outputRange: [0.6, 0] });
+  const roadProgress = travel.interpolate({ inputRange: [0, 1], outputRange: [28, 238] });
+  const routeOpacity = status === 'accepted' ? 0.7 : 1;
 
   return (
     <View style={styles.map}>
-      {[80, 170, 260].map((t) => (
-        <View key={`h${t}`} style={[styles.street, { top: t, left: 0, right: 0, height: 14 }]} />
-      ))}
-      {[60, 180, 300].map((l) => (
-        <View key={`v${l}`} style={[styles.street, { left: l, top: 0, bottom: 0, width: 14 }]} />
-      ))}
-      <View style={styles.routeLine} />
+      <View style={styles.mapGrid} />
+      <View style={styles.blockA} />
+      <View style={styles.blockB} />
+      <View style={styles.blockC} />
+      <View style={styles.blockD} />
+      <View style={styles.mainRoad} />
+      <View style={styles.crossRoad} />
+      <View style={[styles.routeLine, { opacity: routeOpacity }]} />
+      <Animated.View style={[styles.routeCar, { transform: [{ translateX: roadProgress }] }]}>
+        <MaterialCommunityIcons name="van-utility" size={20} color={colors.purple_light} />
+      </Animated.View>
 
       <View style={[styles.pin, { bottom: 60, right: 70 }]}>
         <View style={styles.custPin}>
           <Ionicons name="home" size={14} color="#fff" />
         </View>
-        <Text style={styles.pinLabel}>You</Text>
+        <Text style={styles.pinLabel}>Your home</Text>
       </View>
 
       <View style={[styles.pin, { top: 70, left: 60 }]}>
@@ -52,9 +65,18 @@ function MapMock({ engineerName, eta }) {
         <Text style={styles.pinLabel}>{engineerName || 'Engineer'}</Text>
       </View>
 
-      <View style={styles.etaPill}>
-        <Ionicons name="time" size={13} color="#fff" />
-        <Text style={styles.etaPillTxt}>{eta || '—'} away</Text>
+      {status !== 'completed' && (
+        <View style={styles.etaPill}>
+          <Ionicons name="time" size={13} color="#fff" />
+          <Text style={styles.etaPillTxt}>{eta || '—'} away</Text>
+        </View>
+      )}
+
+      <View style={styles.streetLabelTopLeft}>
+        <Text style={styles.streetLabelTxt}>Al Noor St</Text>
+      </View>
+      <View style={styles.streetLabelBottomRight}>
+        <Text style={styles.streetLabelTxt}>Customer Lane</Text>
       </View>
     </View>
   );
@@ -76,6 +98,10 @@ export default function JobTrackingScreen({ navigation, route }) {
     logger.info('tracking_mount', { jobId });
     fetchTrackingDetails();
 
+    const unsubscribeFocus = navigation.addListener('focus', () => {
+      fetchTrackingDetails();
+    });
+
     // Setup a real-time web socket channel for status updates
     const trackingChannel = supabase
       .channel(`job-tracking-${jobId}`)
@@ -94,9 +120,10 @@ export default function JobTrackingScreen({ navigation, route }) {
       .subscribe();
 
     return () => {
+      unsubscribeFocus();
       supabase.removeChannel(trackingChannel);
     };
-  }, [jobId]);
+  }, [navigation, jobId]);
 
   const fetchTrackingDetails = async () => {
     try {
@@ -134,6 +161,40 @@ export default function JobTrackingScreen({ navigation, route }) {
     }
   };
 
+  const handleCallEngineer = async () => {
+    const phone = engineer?.phone;
+    if (!phone) {
+      Alert.alert('Call engineer', 'Phone number not available yet.');
+      return;
+    }
+
+    const url = `tel:${phone}`;
+    const canOpen = await Linking.canOpenURL(url);
+    if (!canOpen) {
+      Alert.alert('Call engineer', 'Unable to open dialer.');
+      return;
+    }
+
+    await Linking.openURL(url);
+  };
+
+  const handleChatEngineer = async () => {
+    const phone = engineer?.phone;
+    if (!phone) {
+      Alert.alert('Chat engineer', 'Phone number not available yet.');
+      return;
+    }
+
+    const smsUrl = `sms:${phone}`;
+    const canOpen = await Linking.canOpenURL(smsUrl);
+    if (!canOpen) {
+      Alert.alert('Chat engineer', 'Unable to open messaging app.');
+      return;
+    }
+
+    await Linking.openURL(smsUrl);
+  };
+
   if (loading) {
     return (
       <Screen style={{ justifyContent: 'center', alignItems: 'center' }}>
@@ -152,6 +213,7 @@ export default function JobTrackingScreen({ navigation, route }) {
   }
 
   const activeIndex = STEPS.findIndex((s) => s.key === job.status);
+  const showTravelMap = ['accepted', 'en_route'].includes(job.status);
 
   return (
     <Screen edges={["top"]}>
@@ -163,7 +225,23 @@ export default function JobTrackingScreen({ navigation, route }) {
         <View style={styles.backBtn} />
       </View>
 
-      <MapMock engineerName={engineer?.name?.split(' ')[0]} eta={engineer?.eta} />
+      {showTravelMap ? (
+        <MapMock engineerName={engineer?.name?.split(' ')[0]} eta={engineer?.eta} status={job.status} />
+      ) : (
+        <View style={styles.mapGoneCard}>
+          <View style={styles.mapGoneIcon}>
+            <MaterialCommunityIcons name="home-clock" size={24} color={colors.purple_light} />
+          </View>
+          <Text style={styles.mapGoneTitle}>
+            {job.status === 'in_progress' ? 'Engineer arrived. Job in progress.' : 'Job completed.'}
+          </Text>
+          <Text style={styles.mapGoneText}>
+            {job.status === 'in_progress'
+              ? 'The travel view is hidden once work starts.'
+              : 'Travel tracking is finished, so the map is no longer shown.'}
+          </Text>
+        </View>
+      )}
 
       <View style={styles.sheet}>
         <View style={styles.handle} />
@@ -200,7 +278,7 @@ export default function JobTrackingScreen({ navigation, route }) {
               verified: true,
             }}
             large
-            onPress={() => {}}
+            onPress={() => navigation.navigate('EngineerProfile', { engineerId: engineer.id })}
           />
         ) : (
           <View style={styles.waitingBox}>
@@ -210,18 +288,39 @@ export default function JobTrackingScreen({ navigation, route }) {
         )}
 
         <View style={styles.actionRow}>
-          <View style={{ flex: 1 }}><PrimaryButton title="Call" variant="outline" icon="call" /></View>
-          <View style={{ flex: 1 }}><PrimaryButton title="Chat" variant="solid" icon="chatbubble-ellipses" /></View>
+          <View style={{ flex: 1 }}>
+            <PrimaryButton
+              title="Call"
+              variant="outline"
+              icon="call"
+              onPress={handleCallEngineer}
+            />
+          </View>
+          <View style={{ flex: 1 }}>
+            <PrimaryButton
+              title="Chat"
+              variant="solid"
+              icon="chatbubble-ellipses"
+              onPress={handleChatEngineer}
+            />
+          </View>
         </View>
 
         {job.status === 'completed' && (
-          <PrimaryButton
-            title="Proceed to Payment"
-            variant="success"
-            icon="card"
-            style={{ marginTop: spacing.sm }}
-            onPress={() => navigation.navigate('Payment', { jobId: job.id })}
-          />
+          <View style={{ gap: spacing.sm, marginTop: spacing.sm }}>
+            <PrimaryButton
+              title="Proceed to Payment"
+              variant="success"
+              icon="card"
+              onPress={() => navigation.navigate('Payment', { jobId: job.id })}
+            />
+            <PrimaryButton
+              title="Leave Review"
+              variant="outline"
+              icon="star"
+              onPress={() => navigation.navigate('Rating', { jobId: job.id, engineerId: engineer?.id })}
+            />
+          </View>
         )}
       </View>
     </Screen>
@@ -233,17 +332,39 @@ const styles = StyleSheet.create({
   backBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   headerTitle: { flex: 1, textAlign: 'center', color: colors.text_primary, fontSize: 17, fontWeight: '700' },
   map: {
-    flex: 1,
+    height: 360,
     backgroundColor: '#12122B',
     overflow: 'hidden',
+    position: 'relative',
   },
-  street: { position: 'absolute', backgroundColor: '#1C1C3A' },
+  mapGrid: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: '#12122B',
+  },
+  blockA: { position: 'absolute', left: 18, top: 28, width: 92, height: 68, borderRadius: 16, backgroundColor: '#191939' },
+  blockB: { position: 'absolute', right: 18, top: 24, width: 110, height: 84, borderRadius: 16, backgroundColor: '#171735' },
+  blockC: { position: 'absolute', left: 24, bottom: 98, width: 128, height: 78, borderRadius: 16, backgroundColor: '#171735' },
+  blockD: { position: 'absolute', right: 30, bottom: 92, width: 90, height: 90, borderRadius: 18, backgroundColor: '#1A1A3A' },
+  mainRoad: { position: 'absolute', left: 0, right: 0, top: 162, height: 24, backgroundColor: '#1F2346' },
+  crossRoad: { position: 'absolute', top: 0, bottom: 0, left: 155, width: 24, backgroundColor: '#1F2346' },
   routeLine: {
     position: 'absolute',
-    top: 90, left: 78, width: 200, height: 4,
+    top: 174, left: 42, width: 220, height: 6,
     backgroundColor: colors.purple_light,
-    transform: [{ rotate: '38deg' }],
     borderRadius: 2,
+  },
+  routeCar: {
+    position: 'absolute',
+    top: 157,
+    left: 28,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(123,77,184,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(123,77,184,0.5)',
   },
   pin: { position: 'absolute', alignItems: 'center' },
   custPin: {
@@ -262,6 +383,15 @@ const styles = StyleSheet.create({
     color: '#fff', fontSize: 11, fontWeight: '700', marginTop: 4,
     backgroundColor: 'rgba(0,0,0,0.5)', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6,
   },
+  streetLabelTopLeft: {
+    position: 'absolute', top: 18, left: 20,
+    backgroundColor: 'rgba(0,0,0,0.35)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999,
+  },
+  streetLabelBottomRight: {
+    position: 'absolute', bottom: 16, right: 18,
+    backgroundColor: 'rgba(0,0,0,0.35)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999,
+  },
+  streetLabelTxt: { color: '#D9D9FF', fontSize: 10, fontWeight: '700', letterSpacing: 0.4 },
   etaPill: {
     position: 'absolute', top: spacing.md, alignSelf: 'center',
     flexDirection: 'row', alignItems: 'center', gap: 6,
@@ -269,6 +399,24 @@ const styles = StyleSheet.create({
     borderRadius: radius.full,
   },
   etaPillTxt: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  mapGoneCard: {
+    height: 360,
+    backgroundColor: '#14142A',
+    padding: spacing.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+  },
+  mapGoneIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: 'rgba(123,77,184,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mapGoneTitle: { color: colors.text_primary, fontSize: 16, fontWeight: '800', textAlign: 'center' },
+  mapGoneText: { color: colors.text_muted, fontSize: 13, textAlign: 'center', lineHeight: 18 },
   sheet: {
     backgroundColor: colors.bg_card,
     borderTopLeftRadius: radius.xl,

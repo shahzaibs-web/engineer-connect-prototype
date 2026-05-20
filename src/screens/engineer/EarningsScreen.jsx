@@ -1,11 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable, Animated } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, Animated, ActivityIndicator } from 'react-native';
 import Svg, { Rect } from 'react-native-svg';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import Screen from '../../components/Screen';
 import PrimaryButton from '../../components/PrimaryButton';
 import { colors, spacing, radius, font } from '../../theme';
-import { earningsChart, earningsTransactions } from '../../mock/data';
+import { supabase } from '../../supabaseClient';
+import { createLogger } from '../../utils/logger';
+
+const logger = createLogger('Engineer/Earnings');
 
 const TABS = ['Today', 'This Week', 'This Month'];
 
@@ -57,7 +60,7 @@ function BarChart({ data }) {
   );
 }
 
-function WithdrawSheet({ visible, onClose }) {
+function WithdrawSheet({ visible, onClose, availableBalance }) {
   if (!visible) return null;
   const [method, setMethod] = useState('jazzcash');
   return (
@@ -66,7 +69,7 @@ function WithdrawSheet({ visible, onClose }) {
       <View style={styles.sheet}>
         <View style={styles.handle} />
         <Text style={styles.sheetTitle}>Withdraw Earnings</Text>
-        <Text style={styles.sheetSub}>Available: PKR 67,500</Text>
+        <Text style={styles.sheetSub}>Available: PKR {availableBalance.toLocaleString()}</Text>
         {[
           { k: 'jazzcash', label: 'JazzCash', icon: 'cellphone', tint: '#E2241B' },
           { k: 'easypaisa', label: 'Easypaisa', icon: 'wallet', tint: '#1FA22E' },
@@ -91,7 +94,121 @@ function WithdrawSheet({ visible, onClose }) {
 export default function EarningsScreen() {
   const [tab, setTab] = useState('Today');
   const [sheet, setSheet] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [transactions, setTransactions] = useState([]);
+  const [earningsChart, setEarningsChart] = useState({
+    Today: { label: 'Today', total: 0, bars: [0, 0, 0, 0, 0, 0], axis: ['12a', '4a', '8a', '12p', '4p', '8p'] },
+    'This Week': { label: 'This week', total: 0, bars: [0, 0, 0, 0, 0, 0, 0], axis: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] },
+    'This Month': { label: 'This month', total: 0, bars: [0, 0, 0, 0], axis: ['W1', 'W2', 'W3', 'W4'] },
+  });
+
+  useEffect(() => {
+    const loadEarnings = async () => {
+      try {
+        setLoading(true);
+        logger.info('earnings_load_start');
+
+        const { data: { user } } = await supabase.auth.getUser();
+        if (!user) {
+          logger.warn('earnings_no_user');
+          setLoading(false);
+          return;
+        }
+
+        const { data: jobs } = await supabase
+          .from('jobs')
+          .select('id, title, trade, created_at, quoted_amount')
+          .eq('engineer_id', user.id)
+          .eq('status', 'completed')
+          .order('created_at', { ascending: false });
+
+        const allJobs = jobs || [];
+        const now = new Date();
+        const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const weekStart = new Date(todayStart);
+        weekStart.setDate(todayStart.getDate() - todayStart.getDay());
+        const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+
+        const todayBars = [0, 0, 0, 0, 0, 0];
+        const weekBars = [0, 0, 0, 0, 0, 0, 0];
+        const monthBars = [0, 0, 0, 0];
+        let todayTotal = 0;
+        let weekTotal = 0;
+        let monthTotal = 0;
+
+        allJobs.forEach((job) => {
+          const amount = Number(job.quoted_amount || 0);
+          const createdAt = new Date(job.created_at);
+
+          if (createdAt >= todayStart) {
+            todayTotal += amount;
+            const hourBucket = Math.min(5, Math.floor(createdAt.getHours() / 4));
+            todayBars[hourBucket] += amount;
+          }
+
+          if (createdAt >= weekStart) {
+            weekTotal += amount;
+            weekBars[createdAt.getDay()] += amount;
+          }
+
+          if (createdAt >= monthStart) {
+            monthTotal += amount;
+            const weekInMonth = Math.min(3, Math.floor((createdAt.getDate() - 1) / 7));
+            monthBars[weekInMonth] += amount;
+          }
+        });
+
+        setEarningsChart({
+          Today: { label: 'Today', total: todayTotal, bars: todayBars, axis: ['12a', '4a', '8a', '12p', '4p', '8p'] },
+          'This Week': {
+            label: 'This week',
+            total: weekTotal,
+            bars: weekBars,
+            axis: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+          },
+          'This Month': { label: 'This month', total: monthTotal, bars: monthBars, axis: ['W1', 'W2', 'W3', 'W4'] },
+        });
+
+        setTransactions(
+          allJobs.slice(0, 8).map((job) => {
+            const amount = Number(job.quoted_amount || 0);
+            const fee = Math.round(amount * 0.1);
+            return {
+              id: job.id,
+              title: job.title || `${job.trade || 'Service'} job`,
+              date: new Date(job.created_at).toLocaleDateString(undefined, {
+                month: 'short',
+                day: 'numeric',
+              }),
+              earned: amount,
+              fee,
+            };
+          })
+        );
+
+        logger.info('earnings_load_success', { totalJobs: allJobs.length, todayTotal, weekTotal, monthTotal });
+      } catch (err) {
+        logger.error('earnings_load_failed', { error: err });
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadEarnings();
+  }, []);
+
   const data = earningsChart[tab];
+  const availableBalance = earningsChart['This Month']?.total || 0;
+
+  if (loading) {
+    return (
+      <Screen>
+        <View style={styles.loader}>
+          <ActivityIndicator size="large" color={colors.purple} />
+        </View>
+      </Screen>
+    );
+  }
 
   return (
     <Screen>
@@ -115,7 +232,7 @@ export default function EarningsScreen() {
 
         <Text style={styles.section}>Transactions</Text>
         <View style={{ gap: spacing.sm }}>
-          {earningsTransactions.map((tx) => (
+          {transactions.length ? transactions.map((tx) => (
             <View key={tx.id} style={styles.tx}>
               <View style={styles.txIcon}>
                 <MaterialCommunityIcons name="pipe-wrench" size={18} color={colors.purple_light} />
@@ -126,10 +243,14 @@ export default function EarningsScreen() {
               </View>
               <View style={{ alignItems: 'flex-end' }}>
                 <Text style={styles.txEarned}>+PKR {tx.earned.toLocaleString()}</Text>
-                <Text style={styles.txFee}>fee -{tx.fee}</Text>
+                <Text style={styles.txFee}>fee -PKR {tx.fee.toLocaleString()}</Text>
               </View>
             </View>
-          ))}
+          )) : (
+            <View style={styles.tx}>
+              <Text style={styles.txDate}>No completed jobs yet.</Text>
+            </View>
+          )}
         </View>
 
         <PrimaryButton
@@ -141,12 +262,13 @@ export default function EarningsScreen() {
         />
       </ScrollView>
 
-      <WithdrawSheet visible={sheet} onClose={() => setSheet(false)} />
+      <WithdrawSheet visible={sheet} onClose={() => setSheet(false)} availableBalance={availableBalance} />
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
+  loader: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   title: { color: colors.text_primary, fontSize: font.h1, fontWeight: '800', marginBottom: spacing.lg },
   tabs: { flexDirection: 'row', marginBottom: spacing.lg },
   tab: { flex: 1, alignItems: 'center', paddingVertical: spacing.sm },

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, Alert, Linking } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
 import Screen from '../../components/Screen';
 import ScreenHeader from '../../components/ScreenHeader';
 import Avatar from '../../components/Avatar';
@@ -12,90 +13,174 @@ import { createLogger } from '../../utils/logger';
 const logger = createLogger('Engineer/ActiveJob');
 
 const STAGES = [
-  { key: 'arrive', label: "I've Arrived", variant: 'solid' },
-  { key: 'start', label: 'Start Job', variant: 'solid' },
-  { key: 'complete', label: 'Mark Complete', variant: 'success' },
+  { key: 'arrive', label: "I've Arrived", variant: 'solid', status: 'en_route' },
+  { key: 'start', label: 'Start Job', variant: 'solid', status: 'in_progress' },
+  { key: 'complete', label: 'Mark Complete', variant: 'success', status: 'completed' },
 ];
+
+const STATUS_TO_STAGE = {
+  accepted: 0,
+  en_route: 0,
+  in_progress: 1,
+  completed: 2,
+};
 
 export default function ActiveJobScreen({ navigation, route }) {
   const jobId = route?.params?.jobId;
   const [job, setJob] = useState(null);
   const [stage, setStage] = useState(0);
-  const [photos, setPhotos] = useState([false, false, false, false]);
+  const [photos, setPhotos] = useState([null, null, null, null]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [submissionError, setSubmissionError] = useState('');
+  const [failedStage, setFailedStage] = useState(null);
+
+  const loadJob = async () => {
+    try {
+      setLoading(true);
+      logger.info('active_job_fetch_start', { jobId });
+      if (!jobId) {
+        logger.warn('active_job_missing_job_id');
+        setLoading(false);
+        return null;
+      }
+
+      const { data, error } = await supabase.from('jobs').select('*').eq('id', jobId).single();
+      if (error) {
+        logger.error('active_job_fetch_failed', { jobId, error });
+      }
+
+      if (data) {
+        logger.info('active_job_fetch_success', { jobId: data.id, status: data.status, engineerId: data.engineer_id || null });
+        setJob(data);
+        setStage((current) => Math.max(current, STATUS_TO_STAGE[data.status] ?? 0));
+        return data;
+      }
+
+      logger.warn('active_job_no_data', { jobId });
+      return null;
+    } catch (err) {
+      logger.error('active_job_fetch_exception', { jobId, error: err });
+      return null;
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const fetchJob = async () => {
-      try {
-        setLoading(true);
-        logger.info('active_job_fetch_start', { jobId });
-        if (!jobId) {
-          logger.warn('active_job_missing_job_id');
-          setLoading(false);
-          return;
-        }
-        const { data, error } = await supabase.from('jobs').select('*').eq('id', jobId).single();
-        if (error) {
-          logger.error('active_job_fetch_failed', { jobId, error });
-        }
-        if (data) {
-          logger.info('active_job_fetch_success', { jobId: data.id, status: data.status, engineerId: data.engineer_id || null });
-          setJob(data);
-        } else {
-          logger.warn('active_job_no_data', { jobId });
-        }
-      } catch (err) {
-        logger.error('active_job_fetch_exception', { jobId, error: err });
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchJob();
+    loadJob();
   }, [jobId]);
 
   const current = STAGES[stage];
   const photoFilled = photos.some(Boolean);
   const isComplete = current.key === 'complete';
-  const disabled = isComplete && !photoFilled;
 
-  const handleCta = async () => {
-    if (stage < STAGES.length - 1) {
-      logger.debug('active_job_stage_advance', { jobId: job?.id || jobId || null, fromStage: stage, toStage: stage + 1 });
-      setStage((s) => s + 1);
+  const handleCallCustomer = async () => {
+    const phone = job?.customer_phone || job?.phone || null;
+    if (!phone) {
+      Alert.alert('Call', 'Customer phone not available.');
       return;
     }
 
-    if (disabled) return;
+    const telUrl = `tel:${phone}`;
+    const canOpen = await Linking.canOpenURL(telUrl);
+    if (!canOpen) {
+      Alert.alert('Call', 'Unable to open phone dialer.');
+      return;
+    }
 
-    // finalise job
+    await Linking.openURL(telUrl);
+  };
+
+  const handleOpenMaps = async () => {
+    const address = job?.address;
+    if (!address) {
+      Alert.alert('Maps', 'Address not available.');
+      return;
+    }
+
+    const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
+    const canOpen = await Linking.canOpenURL(mapsUrl);
+    if (!canOpen) {
+      Alert.alert('Maps', 'Unable to open maps.');
+      return;
+    }
+
+    await Linking.openURL(mapsUrl);
+  };
+
+  const pickPhoto = async (i) => {
     try {
-      setSaving(true);
-      const jobIdToUpdate = job?.id;
-      if (!jobIdToUpdate) {
-        logger.warn('active_job_update_missing_job');
-        Alert.alert('Error', 'No job loaded');
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert('Photos', 'Media permission required.');
         return;
       }
-      logger.info('active_job_complete_start', { jobId: jobIdToUpdate });
-      const { error } = await supabase.from('jobs').update({ status: 'completed' }).eq('id', jobIdToUpdate);
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: true,
+        quality: 0.7,
+      });
+
+      if (result.canceled || !result.assets?.length) return;
+
+      const uri = result.assets[0].uri;
+      setPhotos((p) => p.map((v, idx) => (idx === i ? uri : v)));
+      logger.info('active_job_photo_selected', { jobId: job?.id || null, slot: i });
+    } catch (err) {
+      logger.error('active_job_photo_select_failed', { jobId: job?.id || null, slot: i, error: err });
+      Alert.alert('Photos', 'Unable to select image.');
+    }
+  };
+
+  const handleCta = async () => {
+    if (!job?.id || saving) return;
+
+    const currentStage = submissionError && failedStage ? failedStage : STAGES[stage];
+    const nextStageIndex = Math.min(stage + 1, STAGES.length - 1);
+
+    try {
+      setSaving(true);
+      setSubmissionError('');
+      setFailedStage(null);
+      setStage(nextStageIndex);
+      setJob((prev) => (prev ? { ...prev, status: currentStage.status } : prev));
+
+      logger.info('active_job_stage_submit', {
+        jobId: job.id,
+        stage: currentStage.key,
+        targetStatus: currentStage.status,
+      });
+
+      const updatePayload = { status: currentStage.status };
+      if (currentStage.status === 'completed' && photoFilled) {
+        const firstPhoto = photos.find(Boolean);
+        if (firstPhoto) {
+          updatePayload.completion_photo_url = firstPhoto;
+        }
+      }
+      const { error } = await supabase.from('jobs').update(updatePayload).eq('id', job.id);
+
       if (error) {
-        logger.error('active_job_complete_failed', { jobId: jobIdToUpdate, error });
+        logger.error('active_job_stage_submit_failed', { jobId: job.id, stage: currentStage.key, error });
         throw error;
       }
-      logger.info('active_job_complete_success', { jobId: jobIdToUpdate });
-      navigation.navigate('EngineerTabs', { screen: 'Dashboard' });
+
+      logger.info('active_job_stage_submit_success', { jobId: job.id, stage: currentStage.key, targetStatus: currentStage.status });
+
+      if (currentStage.status === 'completed') {
+        navigation.navigate('EngineerTabs', { screen: 'Dashboard' });
+      }
     } catch (err) {
-      logger.error('active_job_complete_exception', { jobId: job?.id || null, error: err });
-      Alert.alert('Error', err.message || 'Unable to update job');
+      setSubmissionError(err?.message || 'Unable to update job status');
+      setFailedStage(currentStage);
+      logger.error('active_job_stage_submit_exception', { jobId: job?.id || null, stage: currentStage?.key || null, error: err });
+      Alert.alert('Error', err.message || 'Unable to update job status');
     } finally {
       setSaving(false);
     }
   };
-
-  const fillPhoto = (i) =>
-    setPhotos((p) => p.map((v, idx) => (idx === i ? true : v)));
 
   if (loading) {
     return (
@@ -137,10 +222,10 @@ export default function ActiveJobScreen({ navigation, route }) {
           </View>
           <View style={styles.custActions}>
             <View style={{ flex: 1 }}>
-              <PrimaryButton title="Call" variant="outline" icon="call" height={44} />
+              <PrimaryButton title="Call" variant="outline" icon="call" height={44} onPress={handleCallCustomer} />
             </View>
             <View style={{ flex: 1 }}>
-              <PrimaryButton title="Open in Maps" variant="solid" icon="map" height={44} />
+              <PrimaryButton title="Open in Maps" variant="solid" icon="map" height={44} onPress={handleOpenMaps} />
             </View>
           </View>
         </View>
@@ -155,10 +240,10 @@ export default function ActiveJobScreen({ navigation, route }) {
 
         <View style={styles.card}>
           <Text style={styles.cardLabel}>COMPLETION PHOTOS</Text>
-          <Text style={styles.photoHint}>Add at least one photo to mark the job complete.</Text>
+          <Text style={styles.photoHint}>Photos optional for now.</Text>
           <View style={styles.photoGrid}>
             {photos.map((filled, i) => (
-              <Pressable key={i} style={styles.photoSlot} onPress={() => fillPhoto(i)}>
+              <Pressable key={i} style={styles.photoSlot} onPress={() => pickPhoto(i)}>
                 {filled ? (
                   <View style={styles.photoFilled}>
                     <MaterialCommunityIcons name="image-check" size={26} color={colors.success} />
@@ -184,11 +269,22 @@ export default function ActiveJobScreen({ navigation, route }) {
       </ScrollView>
 
       <View style={styles.footer}>
+        {submissionError && failedStage && (
+          <View style={styles.errorBanner}>
+            <View style={styles.errorIcon}>
+              <Ionicons name="warning" size={14} color={colors.danger} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.errorTitle}>Save failed for {failedStage.label}</Text>
+              <Text style={styles.errorText}>{submissionError}</Text>
+            </View>
+          </View>
+        )}
         <PrimaryButton
-          title={current.label}
-          variant={current.variant}
-          icon={isComplete ? 'checkmark-done' : 'arrow-forward'}
-          disabled={disabled}
+          title={saving ? 'Saving...' : submissionError && failedStage ? `Retry ${failedStage.label}` : current.label}
+          variant={submissionError && failedStage ? 'danger' : current.variant}
+          icon={saving ? null : submissionError && failedStage ? 'refresh' : isComplete ? 'checkmark-done' : 'arrow-forward'}
+          disabled={saving}
           onPress={handleCta}
         />
       </View>
@@ -236,4 +332,26 @@ const styles = StyleSheet.create({
   progressDotOn: { backgroundColor: colors.purple_light },
   progressTxt: { color: colors.text_muted, fontSize: 12 },
   footer: { padding: spacing.lg, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.bg_primary },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    backgroundColor: 'rgba(220, 53, 69, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(220, 53, 69, 0.3)',
+    borderRadius: radius.lg,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+  },
+  errorIcon: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(220, 53, 69, 0.16)',
+    marginTop: 1,
+  },
+  errorTitle: { color: colors.text_primary, fontSize: 13, fontWeight: '800' },
+  errorText: { color: colors.text_secondary, fontSize: 12, marginTop: 2, lineHeight: 16 },
 });
